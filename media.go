@@ -38,17 +38,56 @@ type mediaMeta struct {
 }
 
 type mediaStore struct {
-	dir string
-	mu  sync.Mutex
-	up  map[string][]time.Time // batas unggah per akun
+	dir   string
+	mu    sync.Mutex
+	up    map[string][]time.Time // batas unggah per akun
+	daily map[string]int64       // byte yang diunggah per akun hari ini
+	day   string
+	total int64 // perkiraan ukuran folder media
+	cap   int64 // batas total folder media
 }
 
-func openMedia(dir string) *mediaStore {
-	m := &mediaStore{dir: filepath.Join(dir, "media"), up: map[string][]time.Time{}}
+const dailyQuota = 150 << 20 // 150 MB per akun per hari
+
+// reserve memeriksa kuota harian akun dan batas total server, lalu mencatat ukurannya.
+func (m *mediaStore) reserve(user string, n int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d := time.Now().Format("2006-01-02"); d != m.day {
+		m.day, m.daily = d, map[string]int64{}
+	}
+	if m.daily[user]+n > dailyQuota {
+		return errors.New("Kuota kiriman foto/suara hari ini (150 MB) sudah habis")
+	}
+	if m.cap > 0 && m.total+n > m.cap {
+		return errors.New("Penyimpanan server penuh, hubungi admin")
+	}
+	m.daily[user] += n
+	m.total += n
+	return nil
+}
+
+func (m *mediaStore) measure() {
+	var t int64
+	files, _ := filepath.Glob(filepath.Join(m.dir, "*.bin"))
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil {
+			t += st.Size()
+		}
+	}
+	m.mu.Lock()
+	m.total = t
+	m.mu.Unlock()
+}
+
+func openMedia(dir string, capBytes int64) *mediaStore {
+	m := &mediaStore{dir: filepath.Join(dir, "media"), up: map[string][]time.Time{}, daily: map[string]int64{}, cap: capBytes}
 	os.MkdirAll(m.dir, 0700)
+	m.measure()
 	go func() {
 		for {
 			m.clean()
+			m.measure()
 			time.Sleep(time.Hour)
 		}
 	}()
@@ -202,6 +241,10 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		fail(w, 400, "tujuan tidak dikenal")
+		return
+	}
+	if err := a.hub.media.reserve(u.User, int64(len(body))); err != nil {
+		fail(w, 507, err.Error())
 		return
 	}
 	if err := os.WriteFile(a.hub.media.path(id), body, 0600); err != nil {

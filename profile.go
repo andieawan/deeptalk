@@ -24,6 +24,8 @@ func (s *store) setProfile(user, name, color, emoji, bio string, tags []string) 
 	switch {
 	case utf8.RuneCountInString(name) < 2:
 		return nil, errors.New("nama tampilan minimal 2 huruf")
+	case reservedName(name) && !s.isAdmin(user):
+		return nil, errReserved
 	case utf8.RuneCountInString(bio) > 150:
 		return nil, errors.New("bio maksimal 150 karakter")
 	case !slices.Contains(profileColors, color):

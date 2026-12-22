@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	lobby      = "umum"
-	maxTalk    = 2 * time.Minute
-	keepRoom   = 30 * time.Minute
-	maxHistory = 150
-	maxMembers = 60
+	lobby           = "umum"
+	maxTalk         = 2 * time.Minute
+	keepRoom        = 30 * time.Minute
+	maxHistory      = 150
+	maxMembers      = 60 // per frekuensi; Umum tidak dibatasi
+	maxLobbyTalkers = 3  // pembicara bersamaan di Umum
 )
 
 type outMsg struct {
@@ -43,6 +44,7 @@ type client struct {
 	hidden   bool
 	passFail []time.Time
 	net      netState
+	session  string
 	out      chan outMsg
 	done     chan struct{}
 	once     sync.Once
@@ -56,7 +58,12 @@ func (c *client) send(op byte, p []byte) {
 	}
 	select {
 	case c.out <- outMsg{op, p}:
-	default: // klien lambat: pesan dibuang daripada menahan semua orang
+	default:
+		// HP terlalu lambat menerima. Potongan suara boleh dibuang; pesan teks/status tidak,
+		// jadi sambungannya diputus supaya HP menyambung ulang dan memuat ulang semuanya.
+		if op != opBinary {
+			go c.stop()
+		}
 	}
 }
 
@@ -309,7 +316,7 @@ func (h *hub) joinLocked(c *client, id, pass string) {
 			return
 		}
 	}
-	if len(r.members) >= maxMembers {
+	if id != lobby && len(r.members) >= maxMembers {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Frekuensi ini sudah penuh"})
 		return
 	}
@@ -501,6 +508,18 @@ func (h *hub) setTalk(c *client, on bool) {
 	defer h.mu.Unlock()
 	if c.room == "" || c.talking == on {
 		return
+	}
+	if on && c.room == lobby && !c.user.Admin {
+		n := 0
+		for o := range h.rooms[lobby].members {
+			if o.talking {
+				n++
+			}
+		}
+		if n >= maxLobbyTalkers {
+			c.sendJSON(map[string]any{"t": "busy", "msg": "Umum sedang ramai, sudah 3 orang bicara. Tunggu sebentar atau ajak ngobrol di frekuensi."})
+			return
+		}
 	}
 	c.talking = on
 	c.talkAt = time.Now()
@@ -801,4 +820,20 @@ func (c *client) passOK(r *room, pass string) bool {
 	}
 	c.passFail = append(c.passFail, now)
 	return false
+}
+
+// kickExcept memutus semua sambungan akun kecuali yang memakai sesi keep (setelah ganti sandi).
+func (h *hub) kickExcept(user, keep string) {
+	h.mu.Lock()
+	l := []*client{}
+	for c := range h.clients {
+		if c.user.User == user && c.session != keep {
+			l = append(l, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range l {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Sandi akun ini diganti. Silakan masuk lagi."})
+		c.stop()
+	}
 }

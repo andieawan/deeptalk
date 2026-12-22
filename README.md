@@ -39,6 +39,7 @@ Pilihan:
 - `-addr` alamat dengar, bawaan `:8090`
 - `-data` folder data: akun dan sesi
 - `-daftar` izinkan pendaftaran mandiri (bawaan `true`)
+- `-media-gb` batas total penyimpanan foto/pesan suara dalam GB (bawaan 5)
 - `-kontak` kontak admin untuk layanan notifikasi, misal `mailto:admin@rzk.biz.id`
 - `-cert` dan `-key` untuk HTTPS langsung tanpa reverse proxy
 - `-proxy=false` bila server tidak berada di belakang reverse proxy
@@ -82,3 +83,11 @@ Bila NPMplus berada di mesin lain, ganti `127.0.0.1:8090` dengan `:8090` dan bat
 - Batas: 60 orang per frekuensi, 6 pesan chat per 10 detik per orang, 5 pendaftaran per jam per alamat IP.
 - Sandi disimpan dengan PBKDF2-SHA256, sesi 30 hari, login dibatasi 8 kali gagal per 10 menit per IP
 - Build: `go build -o walkie .` (Go 1.24 atau lebih baru)
+
+
+## Keamanan pemasangan
+
+- **Jangan biarkan port 8090 terbuka ke jaringan.** Pengguna yang membuka `http://IP:8090` langsung melewati HTTPS. Bila NPMplus di mesin yang sama, jalankan `-addr 127.0.0.1:8090`. Bila NPMplus di LXC/VM lain, izinkan port 8090 hanya dari IP NPMplus, misalnya `ufw allow from <IP-NPMplus> to any port 8090` lalu `ufw deny 8090`.
+- Header `X-Real-IP`/`X-Forwarded-For` hanya dipercaya bila permintaan datang dari alamat lokal/privat (NPMplus), dan yang dipakai adalah IP asli yang ditambahkan proxy, sehingga batas percobaan login tidak bisa diakali.
+- Ganti sandi mengeluarkan semua perangkat lain; reset sandi oleh admin mengeluarkan semua perangkat akun itu.
+- Batas: perintah websocket 20/detik per sambungan (yang membanjiri diputus), 3 pembicara bersamaan di Umum (admin dikecualikan), kuota media 150 MB per akun per hari.

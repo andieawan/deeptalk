@@ -413,6 +413,7 @@ function encoder(){
 }
 // ---------- mode otomatis (VOX): bicara langsung terkirim saat ada suara ----------
 const PRE = 15, HANG = 900;               // pra-rekam 300 ms supaya awal kata tidak terpotong; jeda 0,9 detik sebelum berhenti
+let voxBusy = 0;
 let mode = localStorage.getItem("mode") || (localStorage.getItem("toggle") === "1" ? "tap" : "hold");
 let voxPaused = false, voxHits = 0, voxLast = 0, preroll = [], meterAt = 0;
 const voxActive = () => mode === "vox" && !!room && !voxPaused && !document.hidden && (tab === "umum" || tab === "freq");
@@ -426,7 +427,7 @@ function capture(f32){
     preroll.push(f32); if (preroll.length > PRE) preroll.shift();
     if (!voxActive()) { voxHits = 0; return; }
     voxHits = db > voxThreshold() ? voxHits + 1 : 0;
-    if (voxHits >= 3) {                        // 60 ms suara berturut-turut: mulai kirim
+    if (voxHits >= 3 && now > voxBusy) {                        // 60 ms suara berturut-turut: mulai kirim
       talking = true; voxLast = now; send({t:"talk"}); drawPtt(); drawPeople();
       const pre = preroll; preroll = []; for (const p of pre) encodeSend(p);
     }
@@ -630,6 +631,7 @@ function connect(){
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "ping") send({t:"pong", n:m.n});
+    else if (m.t === "busy") { voxBusy = performance.now() + 3000; endTalk(true); setSub(m.msg); navigator.vibrate && navigator.vibrate([40, 60, 40]); }
     else if (m.t === "msg_upd") replaceMsg("room", normRoom(m));
     else if (m.t === "dm_upd") { if (m.with === dmWith) replaceMsg("dm", normDm(m.msg)); }
     else if (m.t === "revealed") showOnceText(m.text);
@@ -1305,7 +1307,7 @@ $("bAcc").onclick = () => { $("accWho").textContent = me.name; $("accUser").text
 $("bOut").onclick = async () => { release(); try { await api("/api/logout", {method:"POST"}); } catch (e) {} if (ws) { ws.onclose = null; ws.close(); ws = null; } room = ""; me = null; loginView(); };
 $("fPass").onsubmit = async e => {
   e.preventDefault(); $("pErr").textContent = "";
-  try { await api("/api/password", {method:"POST", body:{old:$("pOld").value, new:$("pNew").value}}); $("pOld").value = $("pNew").value = ""; $("pErr").textContent = "Sandi sudah diganti"; }
+  try { await api("/api/password", {method:"POST", body:{old:$("pOld").value, new:$("pNew").value}}); $("pOld").value = $("pNew").value = ""; $("pErr").textContent = "Sandi sudah diganti. Perangkat lain yang memakai akun ini sudah dikeluarkan."; }
   catch (er) { $("pErr").textContent = er.message; }
 };
 async function loadAdmin(){

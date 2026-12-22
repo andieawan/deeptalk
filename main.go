@@ -35,17 +35,32 @@ type app struct {
 
 var openSignup bool
 
+// clientIP mengambil IP asli pengunjung. Header dari reverse proxy hanya dipercaya bila permintaan
+// benar-benar datang dari alamat lokal/jaringan privat (tempat NPMplus berada). Dipakai X-Real-IP,
+// atau entri TERAKHIR X-Forwarded-For (entri pertama bisa diisi sendiri oleh pengirim).
 func clientIP(r *http.Request, trust bool) string {
-	if trust {
-		if f := r.Header.Get("X-Forwarded-For"); f != "" {
-			return strings.TrimSpace(strings.Split(f, ",")[0])
-		}
-		if x := r.Header.Get("X-Real-IP"); x != "" {
+	h, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := net.ParseIP(h)
+	if !trust || peer == nil || !(peer.IsLoopback() || peer.IsPrivate()) {
+		return h
+	}
+	if x := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(x) != nil {
+		return x
+	}
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		parts := strings.Split(f, ",")
+		if x := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(x) != nil {
 			return x
 		}
 	}
-	h, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return h
+}
+
+// fromProxy: permintaan datang lewat reverse proxy tepercaya (untuk header X-Forwarded-*).
+func fromProxy(r *http.Request) bool {
+	h, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(h)
+	return trustProxy && ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 var trustProxy bool
@@ -80,7 +95,7 @@ func sameOrigin(r *http.Request) bool {
 		return false
 	}
 	host := r.Host
-	if trustProxy && r.Header.Get("X-Forwarded-Host") != "" {
+	if fromProxy(r) && r.Header.Get("X-Forwarded-Host") != "" {
 		host = r.Header.Get("X-Forwarded-Host")
 	}
 	return strings.EqualFold(u.Host, host)
@@ -134,7 +149,7 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "Akun ini diblokir admin karena laporan pengguna lain")
 		return
 	}
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := r.TLS != nil || (fromProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: int(sessionAge.Seconds())})
 	writeJ(w, 200, map[string]any{"user": u.User, "name": u.Name, "admin": u.Admin})
 }
@@ -171,11 +186,16 @@ func (a *app) password(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Sandi lama salah")
 		return
 	}
-	if err := a.st.setPass(u.User, in.New); err != nil {
+	keep := ""
+	if ck, err := r.Cookie(cookieName); err == nil {
+		keep = ck.Value
+	}
+	if err := a.st.setPass(u.User, in.New, keep); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	writeJ(w, 200, map[string]bool{"ok": true})
+	a.hub.kickExcept(u.User, keep)
+	writeJ(w, 200, map[string]bool{"ok": true, "others": true})
 }
 
 func (a *app) admin(w http.ResponseWriter, r *http.Request) *User {
@@ -290,10 +310,11 @@ func (a *app) resetPass(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "data tidak valid")
 		return
 	}
-	if err := a.st.setPass(in.User, in.Pass); err != nil {
+	if err := a.st.setPass(in.User, in.Pass, ""); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
+	a.hub.kick(in.User) // semua perangkat akun itu harus masuk lagi dengan sandi baru
 	writeJ(w, 200, map[string]bool{"ok": true})
 }
 
@@ -335,7 +356,7 @@ func (a *app) register(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	u := strings.ToLower(strings.TrimSpace(in.User))
 	tok := a.st.newSession(u)
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := r.TLS != nil || (fromProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: int(sessionAge.Seconds())})
 	writeJ(w, 200, map[string]any{"user": u, "name": cleanName(in.Name), "admin": false})
 }
@@ -359,6 +380,9 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &client{ws: conn, user: *u, out: make(chan outMsg, 512), done: make(chan struct{})}
+	if ck, err := r.Cookie(cookieName); err == nil {
+		c.session = ck.Value
+	}
 	go func() { // penulis
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
@@ -381,6 +405,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 	}()
 	a.hub.add(c)
 	c.sendJSON(map[string]any{"t": "hello", "sid": c.sid})
+	cmdRate := newBucket(20, 60)    // perintah: 20/detik, lonjakan 60
+	audioRate := newBucket(60, 120) // suara: 50 potongan/detik normal
 	defer func() { a.hub.remove(c); c.stop() }()
 	for {
 		op, p, err := conn.read()
@@ -388,8 +414,14 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if op == opBinary {
-			if len(p) <= 4096 {
+			if len(p) <= 4096 && audioRate.allow() {
 				a.hub.audio(c, p)
+			}
+			continue
+		}
+		if !cmdRate.allow() {
+			if cmdRate.over > 200 { // membanjiri server: putus
+				return
 			}
 			continue
 		}
@@ -464,6 +496,7 @@ func main() {
 	cert := flag.String("cert", "", "berkas sertifikat TLS (bila tanpa reverse proxy)")
 	key := flag.String("key", "", "berkas kunci TLS")
 	flag.BoolVar(&openSignup, "daftar", true, "izinkan orang membuat akun sendiri")
+	mediaGB := flag.Float64("media-gb", 5, "batas total penyimpanan foto dan pesan suara (GB), 0 = tanpa batas")
 	contact := flag.String("kontak", "mailto:admin@walkie.local", "kontak admin untuk layanan notifikasi (mailto:... atau https://...)")
 	flag.Parse()
 
@@ -482,7 +515,7 @@ func main() {
 	}
 	a := &app{st: st, hub: newHub(st), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}, push: ps}
 	a.hub.push = ps
-	a.hub.media = openMedia(*dir)
+	a.hub.media = openMedia(*dir, int64(*mediaGB*float64(1<<30)))
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux := http.NewServeMux()
@@ -506,7 +539,11 @@ func main() {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Permissions-Policy", "microphone=(self)")
+		w.Header().Set("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		if r.TLS != nil || (fromProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		switch r.URL.Path {
 		case "/manifest.webmanifest":
 			w.Header().Set("Content-Type", "application/manifest+json")
@@ -527,6 +564,9 @@ func main() {
 		os.Exit(0)
 	}()
 	log.Printf("Walkie berjalan di %s", *addr)
+	if strings.HasPrefix(*addr, ":") || strings.HasPrefix(*addr, "0.0.0.0") {
+		log.Printf("Peringatan: Walkie bisa diakses langsung tanpa HTTPS di port ini. Tutup port %s di firewall kecuali untuk NPMplus, atau pakai -addr 127.0.0.1%s bila NPMplus di mesin yang sama.", strings.TrimPrefix(*addr, "0.0.0.0"), strings.TrimPrefix(*addr, "0.0.0.0"))
+	}
 	if *cert != "" {
 		log.Fatal(srv.ListenAndServeTLS(*cert, *key))
 	}

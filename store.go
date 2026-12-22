@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,6 +47,7 @@ type store struct {
 	bl       *blocks
 	rep      *reports
 	dm       *dms
+	admins   atomic.Value
 }
 
 var (
@@ -101,9 +103,10 @@ func openStore(dir string) (*store, string, error) {
 		s.users[u.User] = u
 	}
 	readJSON(filepath.Join(dir, "sessions.json"), &s.sessions)
+	s.refreshAdminsLocked()
 	s.fr = openFriends(dir)
 	s.bl = openBlocks(dir)
-	s.bl.admins = func(u string) bool { x, ok := s.user(u); return ok && x.Admin }
+	s.bl.admins = s.isAdmin
 	s.rep = openReports(dir)
 	s.dm = openDMs(dir)
 	first := ""
@@ -111,6 +114,7 @@ func openStore(dir string) (*store, string, error) {
 		first = randHex(6)
 		salt := randHex(16)
 		s.users["admin"] = &User{User: "admin", Name: "Admin", Salt: salt, Hash: hashPass(first, salt), Admin: true}
+		s.refreshAdminsLocked()
 		if err := s.saveUsers(); err != nil {
 			return nil, "", err
 		}
@@ -217,6 +221,9 @@ func (s *store) addUser(user, name, pass string, admin bool) error {
 	if name == "" {
 		return errors.New("nama tampilan wajib diisi")
 	}
+	if !admin && reservedName(name) {
+		return errReserved
+	}
 	if len(pass) < 6 {
 		return errors.New("sandi minimal 6 karakter")
 	}
@@ -227,10 +234,12 @@ func (s *store) addUser(user, name, pass string, admin bool) error {
 	}
 	salt := randHex(16)
 	s.users[user] = &User{User: user, Name: name, Salt: salt, Hash: hashPass(pass, salt), Admin: admin}
+	s.refreshAdminsLocked()
 	return s.saveUsers()
 }
 
-func (s *store) setPass(user, pass string) error {
+// setPass mengganti sandi dan mencabut semua sesi akun itu kecuali keep (sesi yang sedang dipakai).
+func (s *store) setPass(user, pass, keep string) error {
 	if len(pass) < 6 {
 		return errors.New("sandi minimal 6 karakter")
 	}
@@ -242,6 +251,12 @@ func (s *store) setPass(user, pass string) error {
 	}
 	u.Salt = randHex(16)
 	u.Hash = hashPass(pass, u.Salt)
+	for k, v := range s.sessions {
+		if v.User == user && k != keep {
+			delete(s.sessions, k)
+		}
+	}
+	s.saveSessions()
 	return s.saveUsers()
 }
 
@@ -272,6 +287,7 @@ func (s *store) delUser(user string) error {
 		}
 	}
 	delete(s.users, user)
+	s.refreshAdminsLocked()
 	s.fr.forget(user)
 	s.bl.forget(user)
 	s.dm.forget(user)
@@ -291,4 +307,33 @@ func (s *store) userName(u string) (string, bool) {
 		return x.Name, true
 	}
 	return "", false
+}
+
+var errReserved = errors.New("nama tampilan itu dicadangkan untuk admin, pilih nama lain")
+
+// reservedName: nama yang bisa dipakai untuk menyamar sebagai pengelola.
+func reservedName(n string) bool {
+	l := strings.ToLower(strings.ReplaceAll(n, " ", ""))
+	for _, w := range []string{"admin", "administrator", "moderator", "walkie", "sistem", "system"} {
+		if strings.Contains(l, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// daftar admin disalin ke peta baca-saja supaya pengecekan per potongan suara murah (tanpa kunci).
+func (s *store) refreshAdminsLocked() {
+	m := map[string]bool{}
+	for k, u := range s.users {
+		if u.Admin {
+			m[k] = true
+		}
+	}
+	s.admins.Store(m)
+}
+
+func (s *store) isAdmin(u string) bool {
+	m, _ := s.admins.Load().(map[string]bool)
+	return m[u]
 }
