@@ -238,7 +238,8 @@ func (h *hub) remove(c *client) {
 
 // join masuk ke Umum (code kosong) atau ke frekuensi dengan kode itu. Frekuensi dibuat bila belum ada,
 // dan pembuatnya menjadi pemilik.
-func (h *hub) join(c *client, code, pass string) {
+// make: boleh membuat frekuensi baru bila kode belum ada (hanya dari tombol Buat baru).
+func (h *hub) join(c *client, code, pass string, make bool) {
 	code = strings.ToLower(strings.TrimSpace(code))
 	id := lobby
 	if code != "" && code != lobby {
@@ -250,6 +251,12 @@ func (h *hub) join(c *client, code, pass string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if id != lobby && !make && h.rooms[id] == nil {
+		if _, err := os.Stat(roomPath(h.dir, id)); err != nil {
+			c.sendJSON(map[string]any{"t": "error", "need": "create", "code": code, "msg": "Frekuensi " + code + " tidak ada atau sudah dihapus"})
+			return
+		}
+	}
 	h.joinLocked(c, id, pass)
 }
 
@@ -370,7 +377,7 @@ func (h *hub) manage(c *client, op, user, text string, on bool) {
 			if o.user.User == user {
 				name = o.user.Name
 				h.leaveQuietLocked(o)
-				o.sendJSON(map[string]any{"t": "kicked", "msg": "Kamu dikeluarkan dari frekuensi oleh pemiliknya"})
+				o.sendJSON(map[string]any{"t": "kicked", "code": strings.TrimPrefix(r.id, "f:"), "msg": "Kamu dikeluarkan dari frekuensi oleh pemiliknya"})
 				h.joinLocked(o, lobby, "")
 			}
 		}

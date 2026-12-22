@@ -131,7 +131,7 @@ func (h *hub) deleteRoomLocked(id, msg string, close bool, by string) {
 	if r := h.rooms[id]; r != nil {
 		for o := range r.members {
 			h.leaveQuietLocked(o)
-			o.sendJSON(map[string]any{"t": "kicked", "msg": msg})
+			o.sendJSON(map[string]any{"t": "kicked", "code": strings.TrimPrefix(id, "f:"), "msg": msg})
 			h.joinLocked(o, lobby, "")
 		}
 		delete(h.rooms, id)

@@ -394,14 +394,14 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		var m struct {
 			T, Code, Text, User, Pass string
-			On, Opus                  bool
+			On, Opus, Make            bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
 		}
 		switch m.T {
 		case "join":
-			a.hub.join(c, m.Code, m.Pass)
+			a.hub.join(c, m.Code, m.Pass, m.Make)
 		case "talk":
 			a.hub.setTalk(c, true)
 		case "stop":

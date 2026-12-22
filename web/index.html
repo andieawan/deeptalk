@@ -546,7 +546,7 @@ function connect(){
       room = m.room; roomName = m.name; mySid = m.sid; members = []; for (const s of spk.values()) try { s.dec && s.dec.close(); } catch (e) {} spk.clear();
       wantCode = room === "umum" ? "" : room.slice(2);
       if (wantCode) remember(wantCode);
-      drawTagHint(); if (mode === "vox" && !voxPaused && capNode) capNode.port.postMessage(true);
+      typedCode = ""; drawTagHint(); if (mode === "vox" && !voxPaused && capNode) capNode.port.postMessage(true);
       if (wantCode && pendingInvite) { send({t:"invite", user:pendingInvite}); pendingInvite = ""; }
       if (tab !== "teman" && tab !== "dm") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
       stopReplay(); clips = []; recs.clear();
@@ -559,7 +559,7 @@ function connect(){
       roomOwner = m.owner || ""; roomLocked = !!m.locked; roomPass = !!m.haspass; drawPeople(); drawRoomHead();
     }
     else if (m.t === "blocks") { blocked = m.list; drawBlocked(); }
-    else if (m.t === "kicked") { toast(m.msg); tab = "umum"; wantCode = ""; wantPass = ""; }
+    else if (m.t === "kicked") { toast(m.msg); if (m.code) forget(m.code); tab = "umum"; wantCode = ""; wantPass = ""; }
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
@@ -575,6 +575,13 @@ function connect(){
     else if (m.t === "cut") { endTalk(false); setSub(m.why); }
     else if (m.t === "error") {
       pendingInvite = "";
+      if (m.need === "create") {
+        forget(m.code);
+        const back = () => { wantCode = room && room !== "umum" ? room.slice(2) : ""; wantPass = ""; layout(); };
+        if (typedCode === m.code) { typedCode = ""; if (confirm(m.msg + ". Buat frekuensi baru dengan kode " + m.code + "?")) { go(m.code, "", true); return; } }
+        else toast(m.msg);
+        $("fErr").textContent = m.msg; back(); return;
+      }
       if (m.need === "pass") {
         const p = prompt(m.msg + ". Masukkan sandi frekuensi " + m.code + ":");
         if (p) { go(m.code, p); return; }
@@ -593,7 +600,9 @@ function connect(){
   };
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-function go(code, pass = ""){ if (talking) endTalk(true); audio(); wantCode = code; wantPass = pass; $("fErr").textContent = ""; send({t:"join", code, pass}); keepAwake(); }
+// make = true hanya dari Buat baru / Ngobrol: kode yang belum ada akan dibuat. Selain itu hanya masuk ke frekuensi yang sudah ada.
+let typedCode = "";
+function go(code, pass = "", make = false){ if (talking) endTalk(true); audio(); wantCode = code; wantPass = pass; $("fErr").textContent = ""; send({t:"join", code, pass, make}); keepAwake(); }
 
 // ---------- bicara (semua boleh bicara bersamaan) ----------
 async function press(){
@@ -772,8 +781,8 @@ $("tTeman").onclick = () => { tab = "teman"; layout(); };
 $("tUmum").onclick = () => { tab = "umum"; if (room !== "umum") go(""); layout(); };
 $("tFreq").onclick = () => { tab = "freq"; layout(); if (!(room && room !== "umum")) $("fCode").focus(); };
 $("bLeave").onclick = () => { tab = "freq"; wantPass = ""; go(""); };
-$("fFreq").onsubmit = e => { e.preventDefault(); const c = $("fCode").value.trim().toLowerCase(); if (!/^[a-z0-9.-]{3,16}$/.test(c)) { $("fErr").textContent = "Kode 3-16 karakter: huruf, angka, titik, atau minus"; return; } tab = "freq"; go(c); };
-$("bNew").onclick = () => { const r = new Uint32Array(2); crypto.getRandomValues(r); const c = (100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"); $("fCode").value = c; tab = "freq"; go(c); };
+$("fFreq").onsubmit = e => { e.preventDefault(); const c = $("fCode").value.trim().toLowerCase(); if (!/^[a-z0-9.-]{3,16}$/.test(c)) { $("fErr").textContent = "Kode 3-16 karakter: huruf, angka, titik, atau minus"; return; } tab = "freq"; typedCode = c; go(c); };
+$("bNew").onclick = () => { const r = new Uint32Array(2); crypto.getRandomValues(r); const c = (100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"); $("fCode").value = c; tab = "freq"; go(c, "", true); };
 $("bShare").onclick = async () => {
   const url = location.origin + location.pathname + "?f=" + encodeURIComponent(wantCode), text = "Gabung ke frekuensi " + wantCode + " di Walkie";
   try { if (navigator.share) { await navigator.share({title:"Walkie", text, url}); return; } } catch (e) { if (e.name === "AbortError") return; }
@@ -781,6 +790,7 @@ $("bShare").onclick = async () => {
 };
 $("fChat").onsubmit = e => { e.preventDefault(); const t = $("cText").value.trim(); if (!t) return; send({t:"chat", text:t}); $("cText").value = ""; };
 function recents(){ try { return JSON.parse(localStorage.getItem("freqs") || "[]"); } catch (e) { return []; } }
+function forget(c){ try { localStorage.setItem("freqs", JSON.stringify(recents().filter(x => x !== c))); } catch (e) {} drawRecent(); }
 function remember(c){ const l = [c, ...recents().filter(x => x !== c)].slice(0, 6); try { localStorage.setItem("freqs", JSON.stringify(l)); } catch (e) {} }
 function drawRecent(){
   const l = recents(), box = $("recent"); box.textContent = ""; $("recentBox").classList.toggle("hide", !l.length);
@@ -797,7 +807,7 @@ function nameBox(top, bottom){ const d = document.createElement("div"); d.classN
 function chatWith(u){
   if (room && room !== "umum") { send({t:"invite", user:u}); return; }
   const r = new Uint32Array(2); crypto.getRandomValues(r);
-  pendingInvite = u; tab = "freq"; go((100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"));
+  pendingInvite = u; tab = "freq"; go((100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"), "", true);
 }
 function drawFriends(){
   const n = fr.incoming.length, unread = fr.friends.reduce((s, f) => s + (f.unread || 0), 0);
