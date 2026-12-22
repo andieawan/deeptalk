@@ -38,7 +38,7 @@ header{display:flex;align-items:center;gap:8px;margin-bottom:14px}
 .count{font-size:13px;color:var(--muted)}
 #vMain{display:flex;flex-direction:column;height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 .tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;background:var(--card);padding:4px;border-radius:12px;margin-bottom:10px}
-.tabs button{background:none;min-height:40px}
+.tabs button{background:none;min-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px}
 .tabs button.on{background:#323940;color:var(--accent);font-weight:600}
 .room{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .room b{font-size:17px}
@@ -131,7 +131,13 @@ select{font:inherit;font-size:15px;padding:8px;border-radius:10px;border:1px sol
 #viewer.hide{display:none}
 #vBody img{max-width:94vw;max-height:76vh;border-radius:8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #vBody .vt{background:var(--card);padding:16px 18px;border-radius:14px;font-size:18px;max-width:90vw;white-space:pre-wrap;overflow-wrap:anywhere}
-dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
+dialog{background:var(--card);color:var(--text);border:0;border-radius:18px;padding:22px 20px;width:min(92vw,460px);max-width:none;max-height:88dvh;overflow-y:auto;box-sizing:border-box;line-height:1.5}
+dialog > b,dialog form > b,dialog #dTxt b{font-size:18px}
+dialog p,dialog .muted{font-size:15px}
+dialog .acts{gap:10px;margin-top:18px}
+dialog .acts button{min-height:50px;font-size:16px}
+dialog label{font-size:15px}
+dialog .radio{margin:10px 0}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
 .list .item{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
