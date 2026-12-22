@@ -337,7 +337,7 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		var m struct {
 			T, Code, Text string
-			On            bool
+			On, Opus      bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
@@ -353,6 +353,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.chat(c, m.Text)
 		case "deaf":
 			a.hub.setDeaf(c, m.On)
+		case "caps":
+			a.hub.setOpus(c, m.Opus)
 		}
 	}
 }

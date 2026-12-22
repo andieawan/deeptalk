@@ -58,6 +58,7 @@ Bila NPMplus berada di mesin lain, ganti `127.0.0.1:8090` dengan `:8090` dan bat
 ## Teknis
 
 - Suara: mikrofon 16 kHz, dikodekan mu-law (16 KB/detik per pembicara), dikirim lewat WebSocket
+- Suara dikompres Opus (±24 kbps, lewat WebCodecs) bila semua browser di ruang mendukung, selain itu mu-law 16 kHz (128 kbps). Penyangga suara di pendengar menyesuaikan diri dengan kualitas sinyal (120–600 ms) dan mengejar dengan memutar sedikit lebih cepat bila tertinggal.
 - Semua orang boleh bicara bersamaan; tiap potongan suara diberi nomor pengirim dan dicampur di browser. Maksimal 2 menit sekali tekan.
 - Batas: 60 orang per frekuensi, 6 pesan chat per 10 detik per orang, 5 pendaftaran per jam per alamat IP.
 - Sandi disimpan dengan PBKDF2-SHA256, sesi 30 hari, login dibatasi 8 kali gagal per 10 menit per IP

@@ -193,10 +193,46 @@ function mulaw(x){
 const ULAW = new Float32Array(256);
 for (let i = 0; i < 256; i++) { const u = ~i & 0xff, e = (u >> 4) & 7; let s = ((((u & 0x0f) << 3) + 0x84) << e) - 0x84; ULAW[i] = (u & 0x80 ? -s : s) / 32768; }
 
-const WORKLET = `const mulaw=${mulaw.toString()};
-class Cap extends AudioWorkletProcessor{constructor(){super();this.r=sampleRate/16000;this.p=0;this.a=0;this.n=0;this.b=new Uint8Array(320);this.i=0;this.on=false;this.port.onmessage=e=>{this.on=e.data;if(!e.data)this.i=0;};}
-process(inp){const c=inp[0]&&inp[0][0];if(!c)return true;for(let k=0;k<c.length;k++){this.a+=c[k];this.n++;this.p+=1;if(this.p>=this.r){this.p-=this.r;const v=this.a/this.n;this.a=0;this.n=0;if(this.on){this.b[this.i++]=mulaw(v);if(this.i===320){this.port.postMessage(this.b.slice(0));this.i=0;}}}}return true;}}
+// Worklet: turunkan ke 16 kHz dan kirim potongan 20 ms (320 sampel) ke halaman.
+const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.r=sampleRate/16000;this.p=0;this.a=0;this.n=0;this.b=new Float32Array(320);this.i=0;this.on=false;this.port.onmessage=e=>{this.on=e.data;if(!e.data)this.i=0;};}
+process(inp){const c=inp[0]&&inp[0][0];if(!c)return true;for(let k=0;k<c.length;k++){this.a+=c[k];this.n++;this.p+=1;if(this.p>=this.r){this.p-=this.r;const v=this.a/this.n;this.a=0;this.n=0;if(this.on){this.b[this.i++]=v;if(this.i===320){this.port.postMessage(this.b.slice(0));this.i=0;}}}}return true;}}
 registerProcessor("cap",Cap);`;
+
+// ---------- codec: Opus (WebCodecs) bila semua pendengar mendukung, selain itu mu-law ----------
+// Paket ke server: 1 byte jenis (0 = mu-law, 1 = Opus) lalu isi suara.
+const OPUS_CFG = {codec:"opus", sampleRate:16000, numberOfChannels:1};
+let canOpus = false, enc = null, encTs = 0;
+(async () => {
+  try {
+    if (!window.AudioEncoder || !window.AudioDecoder) return;
+    const a = await AudioDecoder.isConfigSupported(OPUS_CFG), b = await AudioEncoder.isConfigSupported({...OPUS_CFG, bitrate:24000});
+    canOpus = !!(a.supported && b.supported);
+  } catch (e) {}
+  if (canOpus) send({t:"caps", opus:true});
+})();
+function roomOpus(){ return canOpus && members.length > 0 && members.every(m => m.sid === mySid || m.opus); }
+function sendFrame(kind, bytes){
+  if (!talking || !ws || ws.readyState !== 1) return;
+  if (ws.bufferedAmount > 48000) { weak("kirim"); return; } // jaringan macet: buang yang basi supaya tetap realtime
+  const p = new Uint8Array(bytes.length + 1); p[0] = kind; p.set(bytes, 1); ws.send(p);
+}
+function encoder(){
+  if (enc && enc.state === "configured") return enc;
+  enc = new AudioEncoder({output: ch => { const b = new Uint8Array(ch.byteLength); ch.copyTo(b); sendFrame(1, b); }, error: () => { enc = null; canOpus = false; }});
+  enc.configure({...OPUS_CFG, bitrate:24000, opus:{frameDuration:20000, complexity:5}});
+  return enc;
+}
+function capture(f32){
+  if (!talking) return;
+  if (roomOpus()) {
+    try {
+      encoder().encode(new AudioData({format:"f32", sampleRate:16000, numberOfFrames:f32.length, numberOfChannels:1, timestamp:encTs, data:f32}));
+      encTs += 20000; return;
+    } catch (e) { canOpus = false; }
+  }
+  const u = new Uint8Array(f32.length); for (let i = 0; i < f32.length; i++) u[i] = mulaw(f32[i]); sendFrame(0, u);
+}
+
 
 function audio(){
   if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); gainOut = ctx.createGain(); gainOut.gain.value = +$("vol").value; gainOut.connect(ctx.destination); }
@@ -208,18 +244,58 @@ function beep(freq, ms, vol = 0.15){
   o.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
   o.connect(g).connect(c.destination); o.start(t); o.stop(t + ms / 1000 + 0.02);
 }
-// Setiap pembicara punya antrean waktu sendiri, jadi suara beberapa orang tercampur seperti di Discord.
-const queue = new Map();
-function play(buf){
-  const c = audio(), dv = new DataView(buf), sid = dv.getUint16(0), u = new Uint8Array(buf, 2), f = new Float32Array(u.length);
-  if (deaf || muted.has(sidUser.get(sid))) return;
-  for (let i = 0; i < u.length; i++) f[i] = ULAW[u[i]];
-  const b = c.createBuffer(1, f.length, 16000); b.copyToChannel(f, 0);
-  const s = c.createBufferSource(); s.buffer = b; s.connect(gainOut);
-  let t = queue.get(sid) || 0;
-  if (t < c.currentTime + 0.04 || t - c.currentTime > 0.8) t = c.currentTime + 0.12;
-  s.start(t); queue.set(sid, t + b.duration);
+// Setiap pembicara punya antrean sendiri, jadi suara beberapa orang tercampur seperti di Discord.
+// Penyangga adaptif: bila suara sempat habis di tengah bicara (sinyal goyang), penyangga dibesarkan;
+// bila tertinggal, diputar sedikit lebih cepat supaya mengejar tanpa memotong.
+const BASE = 0.12, MAXB = 0.6;
+const spk = new Map();
+function speaker(sid){
+  let s = spk.get(sid);
+  if (!s) { s = {t:0, target:BASE, last:0, dec:null, ts:0}; spk.set(sid, s); }
+  return s;
+}
+let weakAt = 0;
+function weak(dir){
+  const n = performance.now(); if (n - weakAt < 4000) return; weakAt = n;
+  setSub(dir === "kirim" ? "Sinyalmu lemah, sebagian suara tidak terkirim" : "Sinyal lemah, suara ditahan sedikit lebih lama");
+  setTimeout(() => { if (performance.now() - weakAt >= 3900) setSub(""); }, 4000);
+}
+function schedule(sid, f32, rate){
+  const c = audio(), s = speaker(sid), now = c.currentTime, wall = performance.now();
+  const talkingOn = wall - s.last < 1000; s.last = wall;
+  let t = s.t;
+  if (t < now + 0.01) {               // antrean habis
+    if (talkingOn && t > 0) { s.target = Math.min(MAXB, s.target + 0.08); weak("terima"); }
+    t = now + s.target;
+  }
+  const backlog = t - now;
+  if (backlog > s.target + 1.2) { s.t = now + s.target; return; } // terlalu jauh tertinggal: lompat
+  const b = c.createBuffer(1, f32.length, rate); b.copyToChannel(f32, 0);
+  const src = c.createBufferSource(); src.buffer = b; src.connect(gainOut);
+  const speed = backlog > s.target + 0.12 ? 1.08 : 1;            // kejar pelan-pelan
+  src.playbackRate.value = speed;
+  src.start(t); s.t = t + b.duration / speed;
+  if (backlog <= s.target + 0.05) s.target = Math.max(BASE, s.target - 0.002); // sinyal stabil: perkecil jeda
   level(sid);
+}
+function play(buf){
+  const dv = new DataView(buf), sid = dv.getUint16(0), kind = dv.getUint8(2), body = new Uint8Array(buf, 3);
+  if (deaf || muted.has(sidUser.get(sid))) return;
+  if (kind === 1) {
+    if (!canOpus) return;
+    const s = speaker(sid);
+    if (!s.dec || s.dec.state === "closed") {
+      s.dec = new AudioDecoder({output: ad => {
+        const f = new Float32Array(ad.numberOfFrames); ad.copyTo(f, {planeIndex:0, format:"f32-planar"});
+        const r = ad.sampleRate; ad.close(); schedule(sid, f, r);
+      }, error: () => { s.dec = null; }});
+      s.dec.configure(OPUS_CFG);
+    }
+    try { s.dec.decode(new EncodedAudioChunk({type:"key", timestamp:s.ts, data:body})); s.ts += 20000; } catch (e) { s.dec = null; }
+    return;
+  }
+  const f = new Float32Array(body.length); for (let i = 0; i < body.length; i++) f[i] = ULAW[body[i]];
+  schedule(sid, f, 16000);
 }
 async function initMic(){
   if (capNode) return true;
@@ -231,7 +307,7 @@ async function initMic(){
     capNode = new AudioWorkletNode(c, "cap");
     const mute = c.createGain(); mute.gain.value = 0;
     c.createMediaStreamSource(mic).connect(capNode); capNode.connect(mute).connect(c.destination);
-    capNode.port.onmessage = e => { if (talking && ws && ws.readyState === 1) ws.send(e.data); };
+    capNode.port.onmessage = e => capture(e.data);
     return true;
   } catch (e) { setSub("Izin mikrofon ditolak. Buka setelan situs di browser untuk mengizinkan."); return false; }
 }
@@ -241,13 +317,13 @@ async function initMic(){
 function connect(){
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
   ws = new WebSocket(proto + location.host + "/ws"); ws.binaryType = "arraybuffer";
-  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode}); if (deaf) send({t:"deaf", on:true}); };
+  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode}); if (deaf) send({t:"deaf", on:true}); if (canOpus) send({t:"caps", opus:true}); };
   ws.onmessage = e => {
     if (typeof e.data !== "string") { play(e.data); return; }
     const m = JSON.parse(e.data);
     if (m.t === "hello") mySid = m.sid;
     else if (m.t === "joined") {
-      room = m.room; roomName = m.name; mySid = m.sid; members = []; queue.clear();
+      room = m.room; roomName = m.name; mySid = m.sid; members = []; for (const s of spk.values()) try { s.dec && s.dec.close(); } catch (e) {} spk.clear();
       wantCode = room === "umum" ? "" : room.slice(2);
       if (wantCode) remember(wantCode);
       tab = wantCode ? "freq" : tab === "freq" && !wantCode ? tab : "umum";
@@ -284,6 +360,7 @@ async function press(){
 function release(){ pressing = false; if (talking) endTalk(true); }
 function endTalk(tellServer){
   if (!talking) return; talking = false; if (capNode) capNode.port.postMessage(false);
+  if (enc && enc.state === "configured") enc.flush().catch(() => {});
   if (tellServer) setTimeout(() => send({t:"stop"}), 150);
   beep(520, 60, 0.08); drawPtt(); drawPeople();
 }

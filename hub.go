@@ -33,6 +33,7 @@ type client struct {
 	room    string
 	talking bool
 	deaf    bool
+	opus    bool
 	talkAt  time.Time
 	chatAt  []time.Time
 	out     chan outMsg
@@ -114,12 +115,13 @@ type member struct {
 	Name    string `json:"name"`
 	Talking bool   `json:"talking"`
 	Deaf    bool   `json:"deaf"`
+	Opus    bool   `json:"opus"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
 	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms})
@@ -255,11 +257,21 @@ func (h *hub) setDeaf(c *client, on bool) {
 	}
 }
 
+// setOpus mencatat bahwa browser klien bisa memutar Opus.
+func (h *hub) setOpus(c *client, on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.opus = on
+	if r := h.rooms[c.room]; r != nil {
+		h.stateLocked(r)
+	}
+}
+
 // audio meneruskan suara ke anggota lain dengan 2 byte nomor pengirim di depan.
 func (h *hub) audio(c *client, p []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !c.talking {
+	if !c.talking || len(p) < 2 || p[0] > 1 {
 		return
 	}
 	r := h.rooms[c.room]
