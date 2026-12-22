@@ -395,6 +395,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		var m struct {
 			T, Code, Text, User, Pass, Scope, ID string
+			N, Tx, Rx                            int64
+			Bad                                  map[string]int
 			On, Opus, Make, Once                 bool
 		}
 		if json.Unmarshal(p, &m) != nil {
@@ -441,6 +443,12 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.dmOpen(c, m.User)
 		case "dm_read":
 			a.hub.dmRead(c, m.User)
+		case "pong":
+			a.hub.pong(c, m.N)
+		case "net":
+			if len(m.Bad) <= 100 {
+				a.hub.netReport(c, int(m.Tx), int(m.Rx), m.Bad)
+			}
 		case "vis":
 			a.hub.setHidden(c, m.On)
 		case "caps":

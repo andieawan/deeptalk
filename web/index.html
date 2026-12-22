@@ -141,6 +141,13 @@ select{font:inherit;font-size:15px;padding:8px;border-radius:10px;border:1px sol
 #viewer.hide{display:none}
 #vBody img{max-width:94vw;max-height:76vh;border-radius:8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #vBody .vt{background:var(--card);padding:16px 18px;border-radius:14px;font-size:18px;max-width:90vw;white-space:pre-wrap;overflow-wrap:anywhere}
+.p .sigb,.sigb{position:absolute;right:-7px;top:-6px;display:flex;align-items:flex-end;gap:1.5px;height:auto;padding:3px 4px;border-radius:7px;background:var(--bg);overflow:visible}
+.sigb i{display:block;width:4px;border-radius:1px;background:#4b545c}
+.sigb i:nth-child(1){height:5px}.sigb i:nth-child(2){height:9px}.sigb i:nth-child(3){height:13px}
+.sigb.s3 i{background:var(--ok)}
+.sigb.s2 i:nth-child(-n+2){background:#f2b84b}
+.sigb.s1 i:nth-child(1){background:var(--talk)}
+.sigb.s1{animation:blink 1.6s infinite}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:18px;padding:22px 20px;width:min(92vw,460px);max-width:none;max-height:88dvh;overflow-y:auto;box-sizing:border-box;line-height:1.5}
 dialog > b,dialog form > b,dialog #dTxt b{font-size:18px}
 dialog p,dialog .muted{font-size:15px}
@@ -349,6 +356,9 @@ const $ = id => document.getElementById(id);
 let me = null, ws = null, room = "", roomName = "", mySid = 0, members = [], tab = "umum", signup = false, regMode = false;
 let ctx = null, gainOut = null, mic = null, capNode = null, pressing = false, talking = false, retry = 1000, wantCode = "";
 let deaf = localStorage.getItem("deaf") === "1";
+const SIG = ["", "lemah", "sedang", "bagus"];
+let mySig = 0, netTx = 0, netRx = 0, netBad = {};
+setInterval(() => { if (ws && ws.readyState === 1 && room) send({t:"net", tx:netTx, rx:netRx, bad:netBad}); netTx = 0; netRx = 0; netBad = {}; }, 5000);
 const muted = new Set((() => { try { return JSON.parse(localStorage.getItem("muted") || "[]"); } catch (e) { return []; } })());
 const sidUser = new Map();
 let fr = {friends:[], incoming:[], outgoing:[]}, pendingInvite = "", blocked = [], wantPass = "";
@@ -392,7 +402,7 @@ let canOpus = false, enc = null, encTs = 0;
 function roomOpus(){ return canOpus && members.length > 0 && members.every(m => m.sid === mySid || m.opus); }
 function sendFrame(kind, bytes){
   if (!talking || !ws || ws.readyState !== 1) return;
-  if (ws.bufferedAmount > 48000) { weak("kirim"); return; } // jaringan macet: buang yang basi supaya tetap realtime
+  if (ws.bufferedAmount > 48000) { netTx++; weak("kirim"); return; } // jaringan macet: buang yang basi supaya tetap realtime
   const p = new Uint8Array(bytes.length + 1); p[0] = kind; p.set(bytes, 1); ws.send(p);
 }
 function encoder(){
@@ -468,9 +478,10 @@ function speaker(sid){
   return s;
 }
 let weakAt = 0;
-function weak(dir){
+function weak(dir, sid){
   const n = performance.now(); if (n - weakAt < 4000) return; weakAt = n;
-  setSub(dir === "kirim" ? "Sinyalmu lemah, sebagian suara tidak terkirim" : "Sinyal lemah, suara ditahan sedikit lebih lama");
+  const who = sid !== undefined && (members.find(x => x.sid === sid) || {}).name;
+  setSub(dir === "kirim" ? "Sinyalmu lemah, sebagian suaramu tidak terkirim" : who ? "Suara " + who + " tersendat, kemungkinan sinyalnya lemah" : "Sinyal lemah, suara ditahan sedikit lebih lama");
   setTimeout(() => { if (performance.now() - weakAt >= 3900) setSub(""); }, 4000);
 }
 function schedule(sid, f32, rate){
@@ -478,7 +489,7 @@ function schedule(sid, f32, rate){
   const talkingOn = wall - s.last < 1000; s.last = wall;
   let t = s.t;
   if (t < now + 0.01) {               // antrean habis
-    if (talkingOn && t > 0) { s.target = Math.min(MAXB, s.target + 0.08); weak("terima"); }
+    if (talkingOn && t > 0) { s.target = Math.min(MAXB, s.target + 0.08); netRx++; netBad[sid] = (netBad[sid] || 0) + 1; weak("terima", sid); }
     t = now + s.target;
   }
   const backlog = t - now;
@@ -609,6 +620,8 @@ function connect(){
       layout();
     }
     else if (m.t === "state" && m.room === room) {
+      const mine = (m.members || []).find(x => x.sid === mySid), before = mySig;
+      if (mine) { mySig = mine.sig; if (mySig === 1 && before !== 1) setSub("📶 Sinyalmu lemah" + (mine.rtt ? " (ping " + mine.rtt + " ms)" : "") + ". Suaramu bisa putus-putus di HP orang lain. Coba pindah ke Wi-Fi atau tempat dengan sinyal lebih kuat."); else if (before === 1 && mySig > 1) setSub("📶 Sinyalmu sudah membaik"); }
       members = m.members; sidUser.clear(); for (const p of members) sidUser.set(p.sid, p.user);
       roomOwner = m.owner || ""; roomLocked = !!m.locked; roomPass = !!m.haspass; drawPeople(); drawRoomHead();
     }
@@ -616,6 +629,7 @@ function connect(){
     else if (m.t === "kicked") { toast(m.msg); if (m.code) forget(m.code); tab = "umum"; wantCode = ""; wantPass = ""; }
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
+    else if (m.t === "ping") send({t:"pong", n:m.n});
     else if (m.t === "msg_upd") replaceMsg("room", normRoom(m));
     else if (m.t === "dm_upd") { if (m.with === dmWith) replaceMsg("dm", normDm(m.msg)); }
     else if (m.t === "revealed") showOnceText(m.text);
@@ -753,13 +767,14 @@ function drawPeople(){
     b.className = "p" + (isMe ? " me" : "") + ((isMe ? talking : p.talking) || lit.has(p.sid) ? " talk" : "") + (mutedByMe ? " mute" : "");
     const av = document.createElement("div"); av.className = "av"; paintAv(av, p.name, p.color, p.emoji);
     const same = isMe ? 0 : common(p.tags).length;
+    if (p.sig) { const sb = document.createElement("span"); sb.className = "sigb s" + p.sig; sb.title = "Sinyal " + SIG[p.sig] + (p.rtt ? " · ping " + p.rtt + " ms" : ""); sb.append(document.createElement("i"), document.createElement("i"), document.createElement("i")); av.append(sb); }
     if (p.admin) { const ad = document.createElement("span"); ad.className = "bd"; ad.style.left = "-4px"; ad.style.bottom = "-4px"; ad.style.right = "auto"; ad.textContent = "🛡"; ad.title = "Admin"; av.append(ad); }
     if (p.user === roomOwner && room !== "umum") { const cr = document.createElement("span"); cr.className = "bd"; cr.style.left = "-4px"; cr.style.top = "-6px"; cr.style.right = "auto"; cr.style.bottom = "auto"; cr.textContent = "👑"; cr.title = "Pemilik frekuensi"; av.append(cr); }
     if (p.deaf || mutedByMe) { const bd = document.createElement("span"); bd.className = "bd"; bd.textContent = p.deaf ? "🔇" : "🚫"; bd.title = p.deaf ? "Membisukan semua suara" : "Kamu bisukan"; av.append(bd); }
     const nm = document.createElement("span"); nm.textContent = isMe ? "Kamu" : p.name;
     const mt = document.createElement("span"); mt.className = "match"; mt.textContent = same ? "✨" + same + " sama" : "";
     b.append(av, nm, mt); b.title = p.name;
-    b.setAttribute("aria-label", p.name + (p.talking ? ", sedang bicara" : "") + (p.deaf ? ", membisukan semua suara" : "") + (mutedByMe ? ", kamu bisukan" : ""));
+    b.setAttribute("aria-label", p.name + (p.sig ? ", sinyal " + SIG[p.sig] : "") + (p.talking ? ", sedang bicara" : "") + (p.deaf ? ", membisukan semua suara" : "") + (mutedByMe ? ", kamu bisukan" : ""));
     if (!isMe) b.onclick = () => person(p);
     box.append(b);
   }
@@ -769,6 +784,12 @@ function person(p){
   const top = document.createElement("div"); top.className = "row"; const big = avatar(p.name, p.color, p.emoji); big.classList.add("avbig");
   const nb = document.createElement("div"); nb.className = "grow"; const b = document.createElement("b"); b.textContent = p.name; const u = document.createElement("div"); u.className = "muted"; u.textContent = "@" + p.user + (p.admin ? " · 🛡 Admin" : ""); nb.append(b, u);
   top.append(big, nb); $("dTxt").append(top);
+  if (p.sig) {
+    const sg = document.createElement("p"); sg.style.margin = "10px 0 0";
+    sg.textContent = "📶 Sinyal " + SIG[p.sig] + (p.rtt ? " · ping " + p.rtt + " ms" : "") + (p.sig === 1 ? ". Suaranya mungkin putus-putus; minta pindah ke Wi-Fi atau tempat dengan sinyal lebih kuat." : "");
+    if (p.sig === 1) sg.style.color = "#ffb4ab";
+    $("dTxt").append(sg);
+  }
   if (p.bio) { const bi = document.createElement("p"); bi.style.margin = "10px 0 0"; bi.textContent = p.bio; $("dTxt").append(bi); }
   if (p.tags && p.tags.length) {
     const tg = document.createElement("div"); tg.className = "tags"; const cm = common(p.tags);

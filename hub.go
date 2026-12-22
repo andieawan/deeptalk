@@ -42,6 +42,7 @@ type client struct {
 	inviteAt time.Time
 	hidden   bool
 	passFail []time.Time
+	net      netState
 	out      chan outMsg
 	done     chan struct{}
 	once     sync.Once
@@ -128,6 +129,7 @@ func newHub(st *store) *hub {
 					h.talkLocked(c)
 				}
 			}
+			h.netTickLocked()
 			for id, r := range h.rooms {
 				h.saveRoomLocked(r)
 				if id != lobby && len(r.members) == 0 && time.Since(r.emptyAt) > keepRoom {
@@ -159,12 +161,14 @@ type member struct {
 	Bio     string   `json:"bio,omitempty"`
 	Tags    []string `json:"tags,omitempty"`
 	Admin   bool     `json:"admin,omitempty"`
+	Sig     int      `json:"sig"`
+	Rtt     int      `json:"rtt,omitempty"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags, c.user.Admin})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags, c.user.Admin, c.net.sig, c.net.rtt})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
 	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.passHash != ""})
