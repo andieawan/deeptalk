@@ -1,0 +1,64 @@
+# Walkie
+
+Walkie-talkie lewat browser untuk SMKS Islam Bustanul Ulum Pakusari. Server ditulis dengan Go (hanya pustaka standar),
+HP cukup membuka halamannya di Chrome.
+
+- **Umum**: ruang bersama untuk kenalan (chat + suara).
+- **Frekuensi**: ruang dengan kode (misal `145.250`). Siapa pun bisa membuat dan membagikan kodenya; hanya yang tahu kode yang bisa masuk. Frekuensi kosong terhapus sendiri setelah 30 menit.
+- Bicara dengan menahan tombol, dan beberapa orang boleh bicara bersamaan seperti Discord. Suara orang tertentu bisa dibisukan dengan mengetuk fotonya.
+- Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
+- Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
+
+## Menjalankan
+
+    ./walkie -addr :8090 -data ./data
+
+Saat pertama dijalankan, akun `admin` dibuat dengan sandi acak. Sandinya muncul di layar dan disimpan di
+`data/admin-awal.txt`. Masuk, ganti sandi lewat menu **Akun**, lalu hapus berkas itu.
+
+Pilihan:
+
+- `-addr` alamat dengar, bawaan `:8090`
+- `-data` folder data: akun dan sesi
+- `-daftar` izinkan pendaftaran mandiri (bawaan `true`)
+- `-cert` dan `-key` untuk HTTPS langsung tanpa reverse proxy
+- `-proxy=false` bila server tidak berada di belakang reverse proxy
+
+## Wajib HTTPS
+
+Browser hanya mengizinkan mikrofon di alamat `https://`. Pasang di belakang NPMplus:
+
+1. Proxy Host baru, misalnya `walkie.smkibupakusari.sch.id` ke `http://IP-server:8090`
+2. Aktifkan **Websockets Support**
+3. Tab SSL: minta sertifikat Let's Encrypt, aktifkan **Force SSL**
+
+## Layanan systemd (Linux)
+
+    sudo useradd -r -s /usr/sbin/nologin walkie
+    sudo mkdir -p /opt/walkie && sudo cp walkie-linux-amd64 /opt/walkie/walkie && sudo chown -R walkie /opt/walkie
+
+/etc/systemd/system/walkie.service:
+
+    [Unit]
+    Description=Walkie
+    After=network.target
+
+    [Service]
+    User=walkie
+    WorkingDirectory=/opt/walkie
+    ExecStart=/opt/walkie/walkie -addr 127.0.0.1:8090 -data /opt/walkie/data
+    Restart=always
+
+    [Install]
+    WantedBy=multi-user.target
+
+Lalu `sudo systemctl enable --now walkie` dan `sudo journalctl -u walkie` untuk melihat sandi admin pertama.
+Bila NPMplus berada di mesin lain, ganti `127.0.0.1:8090` dengan `:8090` dan batasi port itu di firewall.
+
+## Teknis
+
+- Suara: mikrofon 16 kHz, dikodekan mu-law (16 KB/detik per pembicara), dikirim lewat WebSocket
+- Semua orang boleh bicara bersamaan; tiap potongan suara diberi nomor pengirim dan dicampur di browser. Maksimal 2 menit sekali tekan.
+- Batas: 60 orang per frekuensi, 6 pesan chat per 10 detik per orang, 5 pendaftaran per jam per alamat IP.
+- Sandi disimpan dengan PBKDF2-SHA256, sesi 30 hari, login dibatasi 8 kali gagal per 10 menit per IP
+- Build: `go build -o walkie .` (Go 1.24 atau lebih baru)
