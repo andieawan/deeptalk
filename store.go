@@ -20,12 +20,16 @@ import (
 )
 
 type User struct {
-	User   string `json:"user"`
-	Name   string `json:"name"`
-	Salt   string `json:"salt"`
-	Hash   string `json:"hash"`
-	Admin  bool   `json:"admin"`
-	Banned bool   `json:"banned,omitempty"`
+	User   string   `json:"user"`
+	Name   string   `json:"name"`
+	Salt   string   `json:"salt"`
+	Hash   string   `json:"hash"`
+	Admin  bool     `json:"admin"`
+	Banned bool     `json:"banned,omitempty"`
+	Color  string   `json:"color,omitempty"`
+	Emoji  string   `json:"emoji,omitempty"`
+	Bio    string   `json:"bio,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
 }
 
 type session struct {

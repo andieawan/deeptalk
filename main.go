@@ -28,6 +28,7 @@ type app struct {
 	mu      sync.Mutex
 	fail    map[string][]time.Time
 	signups map[string][]time.Time
+	push    *pusher
 }
 
 var openSignup bool
@@ -150,7 +151,7 @@ func (a *app) meH(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "belum masuk")
 		return
 	}
-	writeJ(w, 200, map[string]any{"user": u.User, "name": u.Name, "admin": u.Admin})
+	writeJ(w, 200, profileJSON(u))
 }
 
 func (a *app) password(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +222,7 @@ func (a *app) users(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.hub.kick(u)
+		a.push.unsubscribe(u, "")
 		writeJ(w, 200, map[string]bool{"ok": true})
 	default:
 		fail(w, 405, "tidak diizinkan")
@@ -271,6 +273,7 @@ func (a *app) ban(w http.ResponseWriter, r *http.Request) {
 	if in.On {
 		a.hub.kick(in.User)
 		a.st.rep.dismiss("", in.User)
+		a.push.unsubscribe(in.User, "")
 	}
 	writeJ(w, 200, map[string]bool{"ok": true})
 }
@@ -419,6 +422,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.report(c, m.User, m.Text)
 		case "invite":
 			a.hub.invite(c, m.User)
+		case "vis":
+			a.hub.setHidden(c, m.On)
 		case "caps":
 			a.hub.setOpus(c, m.Opus)
 		}
@@ -432,6 +437,7 @@ func main() {
 	cert := flag.String("cert", "", "berkas sertifikat TLS (bila tanpa reverse proxy)")
 	key := flag.String("key", "", "berkas kunci TLS")
 	flag.BoolVar(&openSignup, "daftar", true, "izinkan orang membuat akun sendiri")
+	contact := flag.String("kontak", "mailto:admin@walkie.local", "kontak admin untuk layanan notifikasi (mailto:... atau https://...)")
 	flag.Parse()
 
 	st, first, err := openStore(*dir)
@@ -443,7 +449,12 @@ func main() {
 		fmt.Print(msg)
 		os.WriteFile(filepath.Join(*dir, "admin-awal.txt"), []byte(msg), 0600)
 	}
-	a := &app{st: st, hub: newHub(st), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}}
+	ps, err := openPusher(*dir, *contact)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a := &app{st: st, hub: newHub(st), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}, push: ps}
+	a.hub.push = ps
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux := http.NewServeMux()
@@ -457,12 +468,21 @@ func main() {
 	mux.HandleFunc("/api/admin/reset", a.resetPass)
 	mux.HandleFunc("/api/register", a.register)
 	mux.HandleFunc("/api/config", a.config)
+	mux.HandleFunc("/api/profile", a.profile)
+	mux.HandleFunc("/api/push", a.pushAPI)
 	mux.HandleFunc("/ws", a.ws)
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Permissions-Policy", "microphone=(self)")
+		switch r.URL.Path {
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+		case "/sw.js":
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Service-Worker-Allowed", "/")
+		}
 		files.ServeHTTP(w, r)
 	}))
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}

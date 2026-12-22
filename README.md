@@ -11,6 +11,8 @@ HP cukup membuka halamannya di Chrome.
   - Blokir orang lain (dua arah: chat, suara, pertemanan, ajakan). Daftar blokir di menu Akun.
   - Laporkan ke admin dengan alasan; laporan menyertakan pesan chat terakhir orang itu sebagai bukti. Admin memproses di menu Kelola: Blokir akun (langsung terputus, tidak bisa masuk) atau Abaikan. Data di `data/blocks.json` dan `data/reports.json`.
   - Pembuat frekuensi menjadi pemilik (👑): bisa mengunci frekuensi (hanya teman yang diajak bisa masuk), memberi sandi, dan mengeluarkan orang (tidak bisa masuk lagi selama frekuensi masih ada). Admin bisa mengatur semua frekuensi.
+- **Profil**: warna dan emoji avatar, bio singkat, dan sampai 5 minat. Di setiap ruang, orang dengan minat sama tampil paling depan dengan tanda ✨.
+- **Pasang ke layar utama (PWA)** dan **notifikasi** (Web Push) untuk permintaan pertemanan, teman baru, dan ajakan ngobrol saat Walkie tidak dibuka. Teman yang offline tetap bisa diajak bila notifikasinya menyala. Kunci VAPID dibuat otomatis di `data/vapid.json` (jangan dihapus, nanti semua langganan notifikasi harus dibuat ulang); langganan di `data/push.json`. Butuh HTTPS. Isi `-kontak` dengan email admin, misal `-kontak mailto:admin@rzk.biz.id`.
 - Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
 - Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
 
@@ -26,6 +28,7 @@ Pilihan:
 - `-addr` alamat dengar, bawaan `:8090`
 - `-data` folder data: akun dan sesi
 - `-daftar` izinkan pendaftaran mandiri (bawaan `true`)
+- `-kontak` kontak admin untuk layanan notifikasi, misal `mailto:admin@rzk.biz.id`
 - `-cert` dan `-key` untuk HTTPS langsung tanpa reverse proxy
 - `-proxy=false` bila server tidak berada di belakang reverse proxy
 

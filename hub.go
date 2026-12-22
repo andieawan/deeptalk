@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"encoding/binary"
 	"encoding/json"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ type client struct {
 	talkAt   time.Time
 	chatAt   []time.Time
 	inviteAt time.Time
+	hidden   bool
 	out      chan outMsg
 	done     chan struct{}
 	once     sync.Once
@@ -85,6 +87,7 @@ func (r *room) canManage(c *client) bool {
 
 type hub struct {
 	st      *store
+	push    *pusher
 	mu      sync.Mutex
 	rooms   map[string]*room
 	clients map[*client]bool
@@ -122,18 +125,22 @@ func roomName(id string) string {
 }
 
 type member struct {
-	Sid     uint16 `json:"sid"`
-	User    string `json:"user"`
-	Name    string `json:"name"`
-	Talking bool   `json:"talking"`
-	Deaf    bool   `json:"deaf"`
-	Opus    bool   `json:"opus"`
+	Sid     uint16   `json:"sid"`
+	User    string   `json:"user"`
+	Name    string   `json:"name"`
+	Talking bool     `json:"talking"`
+	Deaf    bool     `json:"deaf"`
+	Opus    bool     `json:"opus"`
+	Color   string   `json:"color"`
+	Emoji   string   `json:"emoji,omitempty"`
+	Bio     string   `json:"bio,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
 	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.pass != ""})
@@ -540,6 +547,9 @@ type friendInfo struct {
 	Name   string `json:"name"`
 	Online bool   `json:"online"`
 	Where  string `json:"where,omitempty"` // "umum" atau "frekuensi"; kode frekuensi tidak dibocorkan
+	Color  string `json:"color"`
+	Emoji  string `json:"emoji,omitempty"`
+	Push   bool   `json:"push,omitempty"` // bisa diajak lewat notifikasi walau offline
 }
 
 func (h *hub) presenceLocked(u string) (online bool, where string) {
@@ -567,8 +577,11 @@ func (h *hub) toUserLocked(u string, v any) {
 }
 
 func (h *hub) info(u string) friendInfo {
-	n, _ := h.st.userName(u)
-	return friendInfo{User: u, Name: n}
+	x, ok := h.st.user(u)
+	if !ok {
+		return friendInfo{User: u}
+	}
+	return friendInfo{User: u, Name: x.Name, Color: x.colorOr(), Emoji: x.Emoji}
 }
 
 // pushFriendsLocked mengirim daftar teman terbaru ke semua sambungan milik u.
@@ -581,6 +594,7 @@ func (h *hub) pushFriendsLocked(u string) {
 			continue
 		}
 		i.Online, i.Where = h.presenceLocked(f)
+		i.Push = h.push != nil && h.push.has(f)
 		list = append(list, i)
 	}
 	sort.SliceStable(list, func(a, b int) bool {
@@ -640,10 +654,12 @@ func (h *hub) friendAction(c *client, op, other string) {
 	switch {
 	case became:
 		h.toUserLocked(other, map[string]any{"t": "toast", "msg": c.user.Name + " sekarang temanmu"})
+		h.pushLocked(other, "Teman baru", c.user.Name+" menerima pertemananmu", "/", "friend-"+me, 86400)
 		n, _ := h.st.userName(other)
 		h.toUserLocked(me, map[string]any{"t": "toast", "msg": n + " sekarang temanmu"})
 	case op == "add":
 		h.toUserLocked(other, map[string]any{"t": "toast", "msg": c.user.Name + " ingin berteman. Buka tab Teman."})
+		h.pushLocked(other, "Permintaan pertemanan", c.user.Name+" ingin berteman denganmu", "/?tab=teman", "req-"+me, 7*86400)
 		c.sendJSON(map[string]any{"t": "toast", "msg": "Permintaan pertemanan terkirim"})
 	}
 	h.pushFriendsLocked(me)
@@ -667,13 +683,44 @@ func (h *hub) invite(c *client, other string) {
 		return
 	}
 	c.inviteAt = time.Now()
-	if on, _ := h.presenceLocked(other); !on {
-		c.sendJSON(map[string]any{"t": "error", "msg": "Temanmu sedang tidak online"})
+	code := strings.TrimPrefix(c.room, "f:")
+	on, _ := h.presenceLocked(other)
+	canPush := h.push != nil && h.push.has(other)
+	if !on && !canPush {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Temanmu sedang tidak online dan belum menyalakan notifikasi"})
 		return
 	}
 	if r := h.rooms[c.room]; r != nil {
 		r.invited[other] = true
 	}
-	h.toUserLocked(other, map[string]any{"t": "invite", "from": c.user.User, "name": c.user.Name, "code": strings.TrimPrefix(c.room, "f:")})
-	c.sendJSON(map[string]any{"t": "toast", "msg": "Ajakan terkirim"})
+	h.toUserLocked(other, map[string]any{"t": "invite", "from": c.user.User, "name": c.user.Name, "code": code})
+	h.pushLocked(other, c.user.Name+" mengajakmu ngobrol", "Ketuk untuk gabung ke frekuensi "+code, "/?f="+url.QueryEscape(code), "inv-"+c.user.User, 600)
+	if on {
+		c.sendJSON(map[string]any{"t": "toast", "msg": "Ajakan terkirim"})
+	} else {
+		c.sendJSON(map[string]any{"t": "toast", "msg": "Temanmu sedang offline, ajakan dikirim sebagai notifikasi"})
+	}
+}
+
+// away: akun tidak membuka aplikasi (tidak tersambung, atau semua tab di latar belakang).
+func (h *hub) awayLocked(u string) bool {
+	for c := range h.clients {
+		if c.user.User == u && !c.hidden {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *hub) pushLocked(u, title, body, url, tag string, ttl int) {
+	if h.push == nil || !h.awayLocked(u) {
+		return
+	}
+	h.push.notify(u, map[string]any{"title": title, "body": body, "url": url, "tag": tag}, ttl)
+}
+
+func (h *hub) setHidden(c *client, on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.hidden = on
 }
