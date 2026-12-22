@@ -206,6 +206,10 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	once := q.Get("once") == "1"
+	caption := cleanText(q.Get("caption"))
+	if kind != "image" {
+		caption = ""
+	}
 	dur, _ := strconv.ParseFloat(q.Get("dur"), 64)
 	if dur < 0 || dur > maxVoiceSe {
 		dur = 0
@@ -253,11 +257,11 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(filepath.Join(a.hub.media.dir, id+".json"), meta)
 	if scope == "dm" {
-		err = a.hub.dmPost(*u, to, dmMsg{msgBody: b})
+		err = a.hub.dmPost(*u, to, dmMsg{Text: caption, msgBody: b})
 	} else {
 		a.hub.mu.Lock()
 		if rm := a.hub.rooms[meta.Room]; rm != nil && a.hub.inRoomLocked(u.User, meta.Room) {
-			a.hub.postLocked(rm, chatMsg{T: "chat", User: u.User, Name: u.Name, At: time.Now().UnixMilli(), msgBody: b})
+			a.hub.postLocked(rm, chatMsg{T: "chat", User: u.User, Name: u.Name, Text: caption, At: time.Now().UnixMilli(), msgBody: b})
 		} else {
 			err = errors.New("Kamu tidak berada di ruang itu")
 		}
