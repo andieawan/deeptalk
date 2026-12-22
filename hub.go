@@ -69,6 +69,7 @@ type chatMsg struct {
 	Text string `json:"text"`
 	At   int64  `json:"at"`
 	Sys  bool   `json:"sys,omitempty"`
+	msgBody
 }
 
 type room struct {
@@ -91,6 +92,7 @@ func (r *room) canManage(c *client) bool {
 }
 
 type hub struct {
+	media   *mediaStore
 	dir     string
 	closed  map[string]string // frekuensi yang ditutup admin
 	st      *store
@@ -313,8 +315,8 @@ func (h *hub) joinLocked(c *client, id, pass string) {
 	r.members[c] = true
 	hist := []chatMsg{}
 	for _, m := range r.history {
-		if m.Sys || !h.st.bl.either(c.user.User, m.User) {
-			hist = append(hist, m)
+		if m.Sys || m.User == c.user.User || !h.st.bl.either(c.user.User, m.User) {
+			hist = append(hist, viewRoom(m, c.user.User))
 		}
 	}
 	c.sendJSON(map[string]any{"t": "joined", "room": id, "name": roomName(id), "sid": c.sid, "history": hist})
@@ -432,6 +434,10 @@ func (h *hub) block(c *client, other string, on bool) {
 	if on {
 		h.st.fr.drop(c.user.User, other)
 		h.st.dm.erase(c.user.User, other)
+		me := c.user.User
+		go h.media.removeWhere(func(x mediaMeta) bool {
+			return x.Scope == "dm" && ((x.Owner == me && x.Peer == other) || (x.Owner == other && x.Peer == me))
+		})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -538,7 +544,7 @@ func cleanText(t string) string {
 	return t
 }
 
-func (h *hub) chat(c *client, text string) {
+func (h *hub) chat(c *client, text string, once bool) {
 	text = cleanText(text)
 	if text == "" {
 		return
@@ -554,18 +560,7 @@ func (h *hub) chat(c *client, text string) {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Pelan-pelan, tunggu beberapa detik"})
 		return
 	}
-	m := chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli()}
-	r.history = append(r.history, m)
-	r.touch()
-	if len(r.history) > maxHistory {
-		r.history = r.history[len(r.history)-maxHistory:]
-	}
-	b, _ := json.Marshal(m)
-	for o := range r.members {
-		if o == c || !h.st.bl.either(c.user.User, o.user.User) {
-			o.send(opText, b)
-		}
-	}
+	h.postLocked(r, chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli(), msgBody: msgBody{ID: randHex(8), Once: once}})
 }
 
 // kick memutus semua sambungan milik akun (misalnya setelah akun dihapus).

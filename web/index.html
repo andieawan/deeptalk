@@ -115,6 +115,22 @@ button.tag2.on{background:var(--accent);color:#1a1405;font-weight:600}
 #meterTh{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--accent)}
 #ptt.vox{border-color:var(--ok)}
 select{font:inherit;font-size:15px;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0f1214;color:var(--text)}
+.cbtn{flex:none;width:44px;padding:0;font-size:20px;background:#2a3036}
+.cbtn.on{background:var(--talk)}
+.editbar{display:flex;gap:8px;align-items:center;background:#2a3036;border-radius:10px;padding:6px 10px;margin-top:8px;font-size:14px;color:var(--accent)}
+.x img.pic{display:block;max-width:220px;max-height:260px;width:auto;height:auto;border-radius:8px;margin:2px 0;cursor:zoom-in;background:#15191c}
+.x audio{display:block;width:220px;height:40px;margin:2px 0}
+.x .del{font-style:italic;color:var(--muted)}
+.x .ed{font-size:11px;color:var(--muted);margin-left:6px}
+.x .more{min-height:0;padding:0 4px;background:none;color:var(--muted);font-size:16px;margin-left:4px;vertical-align:middle}
+.onceb{min-height:36px;padding:0 12px;border-radius:18px;background:#5a2a26;color:#ffcdc7;font-size:14px}
+.oncei{color:var(--muted);font-size:14px}
+.recdot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--talk);animation:blink 1s infinite;vertical-align:middle}
+@keyframes blink{50%{opacity:.2}}
+#viewer{position:fixed;inset:0;background:#000e;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
+#viewer.hide{display:none}
+#vBody img{max-width:94vw;max-height:76vh;border-radius:8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#vBody .vt{background:var(--card);padding:16px 18px;border-radius:14px;font-size:18px;max-width:90vw;white-space:pre-wrap;overflow-wrap:anywhere}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
@@ -161,7 +177,8 @@ dialog::backdrop{background:#000a}
     <div id="dmView" class="hide">
       <div class="room"><button type="button" class="small" id="dmBack" aria-label="Kembali ke daftar teman">←</button><div id="dmAv"></div><div class="grow"><b id="dmName"></b><div class="muted" id="dmState"></div></div></div>
       <div id="dmLog" aria-live="polite"></div>
-      <form class="compose" id="fDm"><input id="dmText" maxlength="500" placeholder="Tulis pesan pribadi…" autocomplete="off" enterkeyhint="send" aria-label="Pesan pribadi"><button class="primary">Kirim</button></form>
+      <div class="editbar hide" id="dmBar"><span class="grow" id="dmBarTxt"></span><button type="button" class="small" id="dmBarX">Batal</button></div>
+      <form class="compose" id="fDm"><button type="button" class="cbtn" id="dmAtt" aria-label="Lampiran">📎</button><input id="dmText" maxlength="500" placeholder="Tulis pesan pribadi…" autocomplete="off" enterkeyhint="send" aria-label="Pesan pribadi"><button type="button" class="cbtn" id="dmMic" aria-label="Rekam pesan suara">🎤</button><button class="primary">Kirim</button></form>
       <p class="muted" style="margin:6px 0 0;font-size:12px">Hanya kamu dan temanmu yang bisa melihatnya di aplikasi. Tersimpan 200 pesan terakhir.</p>
     </div>
 
@@ -188,7 +205,8 @@ dialog::backdrop{background:#000a}
       <div id="tagHint" class="hint hide"><span class="grow">Isi minatmu supaya orang yang hobinya sama muncul paling depan.</span><button type="button" class="small primary" id="bTagHint">Isi</button></div>
       <div class="people" id="people" aria-label="Yang online"></div>
       <div id="log" aria-live="polite"></div>
-      <form class="compose" id="fChat"><input id="cText" maxlength="500" placeholder="Tulis pesan…" autocomplete="off" enterkeyhint="send" aria-label="Pesan"><button class="primary" aria-label="Kirim">Kirim</button></form>
+      <div class="editbar hide" id="cBar"><span class="grow" id="cBarTxt"></span><button type="button" class="small" id="cBarX">Batal</button></div>
+      <form class="compose" id="fChat"><button type="button" class="cbtn" id="cAtt" aria-label="Lampiran">📎</button><input id="cText" maxlength="500" placeholder="Tulis pesan…" autocomplete="off" enterkeyhint="send" aria-label="Pesan"><button type="button" class="cbtn" id="cMic" aria-label="Rekam pesan suara">🎤</button><button class="primary" aria-label="Kirim">Kirim</button></form>
       <div class="bar">
         <button id="ptt" type="button">TAHAN UNTUK BICARA</button>
         <button id="deaf" type="button" aria-pressed="false" title="Bisukan semua suara">🔊</button>
@@ -287,6 +305,26 @@ dialog::backdrop{background:#000a}
   <div class="acts"><button type="button" class="primary" id="setSave">Simpan</button><button type="button" class="danger" id="setDel">Hapus frekuensi ini</button><button type="button" id="setClose">Tutup</button></div>
 </dialog>
 <div id="toast" class="hide" role="status"></div>
+<input type="file" id="filePick" accept="image/*" class="hide">
+<dialog id="attDlg"><b>Kirim</b><div class="acts">
+  <button type="button" id="attPhoto">📷 Foto</button>
+  <button type="button" id="attPhotoOnce">🔥 Foto sekali lihat</button>
+  <button type="button" id="attTextOnce">🔥 Teks sekali lihat</button>
+  <button type="button" id="attVoiceOnce">🔥 Pesan suara sekali dengar</button>
+  <button type="button" id="attClose">Tutup</button></div></dialog>
+<dialog id="recDlg"><b id="recTitle">Merekam pesan suara</b><p style="font-size:28px;margin:12px 0;text-align:center"><span class="recdot"></span> <span id="recTime">0:00</span></p>
+  <p class="muted" style="margin:0 0 6px;text-align:center">Maksimal 3 menit</p>
+  <div class="acts"><button type="button" class="primary" id="recSend">Kirim</button><button type="button" id="recCancel">Batal</button></div></dialog>
+<dialog id="mDlg"><div class="acts">
+  <button type="button" id="mCopy">Salin teks</button>
+  <button type="button" id="mEdit">✏ Edit</button>
+  <button type="button" class="danger" id="mDel">🗑 Hapus untuk semua</button>
+  <button type="button" id="mClose">Tutup</button></div></dialog>
+<div id="viewer" class="hide" role="dialog" aria-modal="true" aria-label="Lihat media">
+  <div id="vBody"></div>
+  <div id="vInfo" class="muted"></div>
+  <button type="button" class="primary" id="vClose">Tutup</button>
+</div>
 <div id="inv" class="hide" role="alertdialog" aria-labelledby="invTxt"><div id="invTxt"></div><div class="row" style="margin-top:10px"><button type="button" class="primary grow" id="invYes">Gabung</button><button type="button" class="grow" id="invNo">Nanti</button></div></div>
 
 <script>
@@ -549,7 +587,7 @@ function connect(){
       typedCode = ""; drawTagHint(); if (mode === "vox" && !voxPaused && capNode) capNode.port.postMessage(true);
       if (wantCode && pendingInvite) { send({t:"invite", user:pendingInvite}); pendingInvite = ""; }
       if (tab !== "teman" && tab !== "dm") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
-      stopReplay(); clips = []; recs.clear();
+      stopReplay(); clips = []; recs.clear(); resetComp("room");
       $("log").textContent = ""; for (const c of m.history || []) addMsg(c);
       if (!(m.history || []).length) sys(wantCode ? "Frekuensi " + wantCode + ". Bagikan kodenya supaya teman bisa bergabung." : "Selamat datang di Umum. Kenalan dulu di sini, lalu ajak ngobrol di frekuensi sendiri.");
       layout();
@@ -562,12 +600,15 @@ function connect(){
     else if (m.t === "kicked") { toast(m.msg); if (m.code) forget(m.code); tab = "umum"; wantCode = ""; wantPass = ""; }
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
+    else if (m.t === "msg_upd") replaceMsg("room", normRoom(m));
+    else if (m.t === "dm_upd") { if (m.with === dmWith) replaceMsg("dm", normDm(m.msg)); }
+    else if (m.t === "revealed") showOnceText(m.text);
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
     else if (m.t === "friends") { fr = m; drawFriends(); if (tab === "dm") drawDmHead(); if (pendingDM) { const u = pendingDM; pendingDM = ""; if (fr.friends.some(f => f.user === u)) openDM(u); } }
     else if (m.t === "dm_hist" && m.with === dmWith) { $("dmLog").textContent = ""; for (const x of m.msgs) addDm(x); if (!m.msgs.length) { const d = document.createElement("div"); d.className = "sys"; d.textContent = "Belum ada pesan. Sapa duluan!"; $("dmLog").append(d); } }
     else if (m.t === "dm") {
       if (tab === "dm" && m.with === dmWith && !document.hidden) { addDm(m.msg); if (m.msg.from !== me.user) send({t:"dm_read", user:m.with}); }
-      else if (m.msg.from !== me.user) { toast("💬 " + (m.name || m.with) + ": " + m.msg.text.slice(0, 60)); beep(990, 60, 0.06); }
+      else if (m.msg.from !== me.user) { toast("💬 " + (m.name || m.with) + ": " + preview(m.msg)); beep(990, 60, 0.06); }
       else if (m.with === dmWith) addDm(m.msg);
     }
     else if (m.t === "toast") toast(m.msg);
@@ -664,13 +705,7 @@ function sys(text){ const d = document.createElement("div"); d.className = "sys"
 function addMsg(m){
   const log = $("log"), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   if (m.sys) sys(m.text + " · " + hhmm(m.at));
-  else {
-    const d = document.createElement("div"), mine = me && m.user === me.user; d.className = "msg" + (mine ? " mine" : "");
-    if (!mine) { const n = document.createElement("div"); n.className = "n"; n.textContent = m.name; d.append(n); }
-    const x = document.createElement("div"); x.className = "x"; x.textContent = m.text;
-    const t = document.createElement("span"); t.className = "tm"; t.textContent = hhmm(m.at); x.append(t);
-    d.append(x); log.append(d);
-  }
+  else log.append(msgEl("room", normRoom(m)));
   while (log.childElementCount > 300) log.firstChild.remove();
   if (stick || (me && m.user === me.user)) log.scrollTop = log.scrollHeight;
 }
@@ -788,7 +823,7 @@ $("bShare").onclick = async () => {
   try { if (navigator.share) { await navigator.share({title:"Walkie", text, url}); return; } } catch (e) { if (e.name === "AbortError") return; }
   try { await navigator.clipboard.writeText(text + ": " + url); setSub("Tautan disalin, tempel ke teman"); } catch (e) { setSub("Kode frekuensi: " + wantCode); }
 };
-$("fChat").onsubmit = e => { e.preventDefault(); const t = $("cText").value.trim(); if (!t) return; send({t:"chat", text:t}); $("cText").value = ""; };
+$("fChat").onsubmit = e => { e.preventDefault(); submitText("room"); };
 function recents(){ try { return JSON.parse(localStorage.getItem("freqs") || "[]"); } catch (e) { return []; } }
 function forget(c){ try { localStorage.setItem("freqs", JSON.stringify(recents().filter(x => x !== c))); } catch (e) {} drawRecent(); }
 function remember(c){ const l = [c, ...recents().filter(x => x !== c)].slice(0, 6); try { localStorage.setItem("freqs", JSON.stringify(l)); } catch (e) {} }
@@ -849,6 +884,168 @@ function drawFriends(){
   }
   if ($("dlg").open) drawFriendBtn();
 }
+// ---------- isi obrolan: teks, foto, suara, sekali lihat, edit, hapus ----------
+function preview(m){ return m.deleted ? "Pesan dihapus" : m.once ? "🔥 Sekali lihat" : m.kind === "image" ? "📷 Foto" : m.kind === "voice" ? "🎤 Pesan suara" : (m.text || "").slice(0, 60); }
+function normRoom(m){ return {id:m.id, user:m.user, name:m.name, text:m.text, at:m.at, kind:m.kind || "", media:m.media, dur:m.dur, w:m.w, h:m.h, once:m.once, edited:m.edited, deleted:m.deleted, opened:m.opened, opens:m.opens}; }
+function normDm(x){ const f = fr.friends.find(y => y.user === x.from); return {id:x.id, user:x.from, name: x.from === me.user ? me.name : (f ? f.name : x.from), text:x.text, at:x.at, kind:x.kind || "", media:x.media, dur:x.dur, w:x.w, h:x.h, once:x.once, edited:x.edited, deleted:x.deleted, opened:x.opened, opens:x.opens}; }
+const KIND = {"": "teks", image: "foto", voice: "pesan suara"};
+function canModerate(scope){ return scope === "room" && room !== "umum" ? (me.admin || me.user === roomOwner) : scope === "room" && me.admin; }
+function fmtDur(s){ s = Math.round(s || 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function msgEl(scope, m){
+  const mine = m.user === me.user, d = document.createElement("div");
+  d.className = "msg" + (mine ? " mine" : ""); d.dataset.id = m.id || "";
+  if (!mine && scope === "room") { const n = document.createElement("div"); n.className = "n"; n.textContent = m.name; d.append(n); }
+  const x = document.createElement("div"); x.className = "x";
+  if (m.deleted) { const s = document.createElement("span"); s.className = "del"; s.textContent = "🚫 Pesan dihapus"; x.append(s); }
+  else if (m.once) {
+    const label = KIND[m.kind] || "pesan";
+    if (mine) { const s = document.createElement("span"); s.className = "oncei"; s.textContent = "🔥 " + label[0].toUpperCase() + label.slice(1) + " sekali lihat · " + (scope === "dm" ? (m.opens ? "sudah dibuka" : "belum dibuka") : (m.opens || 0) + " orang membuka"); x.append(s); }
+    else if (m.opened) { const s = document.createElement("span"); s.className = "oncei"; s.textContent = "🔥 Sudah kamu buka"; x.append(s); }
+    else { const b = document.createElement("button"); b.type = "button"; b.className = "onceb"; b.textContent = "🔥 Ketuk untuk " + (m.kind === "voice" ? "mendengar" : "melihat") + " " + label; b.onclick = () => openOnce(scope, m); x.append(b); }
+  }
+  else if (m.kind === "image" && m.media) {
+    const img = document.createElement("img"); img.className = "pic"; img.loading = "lazy"; img.alt = "Foto dari " + m.name; img.src = "/api/media/" + m.media;
+    if (m.w && m.h) { const s = Math.min(1, 220 / m.w, 260 / m.h); img.width = Math.round(m.w * s); img.height = Math.round(m.h * s); }
+    img.onclick = () => showViewer(img.src, false, ""); x.append(img);
+  }
+  else if (m.kind === "voice" && m.media) {
+    const a = document.createElement("audio"); a.controls = true; a.preload = "none"; a.src = "/api/media/" + m.media; a.setAttribute("aria-label", "Pesan suara " + fmtDur(m.dur)); x.append(a);
+  }
+  else x.append(document.createTextNode(m.text || ""));
+  if (m.edited && !m.deleted) { const e = document.createElement("span"); e.className = "ed"; e.textContent = "(diedit)"; x.append(e); }
+  if (m.kind === "voice" && m.dur && !m.once && !m.deleted) { const e = document.createElement("span"); e.className = "ed"; e.textContent = "🎤 " + fmtDur(m.dur); x.append(e); }
+  const t = document.createElement("span"); t.className = "tm"; t.textContent = hhmm(m.at); x.append(t);
+  if (m.id && !m.deleted && (mine || canModerate(scope))) {
+    const mb = document.createElement("button"); mb.type = "button"; mb.className = "more"; mb.textContent = "⋮"; mb.setAttribute("aria-label", "Pilihan pesan");
+    mb.onclick = () => msgMenu(scope, m); x.append(mb);
+    x.addEventListener("contextmenu", e => { e.preventDefault(); msgMenu(scope, m); });
+  }
+  d.append(x); return d;
+}
+function replaceMsg(scope, m){
+  const log = $(scope === "dm" ? "dmLog" : "log"), old = log.querySelector('.msg[data-id="' + m.id + '"]');
+  if (old) old.replaceWith(msgEl(scope, m));
+}
+// menu pesan
+let menuMsg = null, menuScope = "";
+function msgMenu(scope, m){
+  menuMsg = m; menuScope = scope; const mine = m.user === me.user, plain = !m.kind && !m.once;
+  $("mCopy").classList.toggle("hide", !plain || !navigator.clipboard);
+  $("mEdit").classList.toggle("hide", !mine || !plain);
+  $("mDel").textContent = mine ? "🗑 Hapus untuk semua" : "🗑 Hapus pesan ini (moderator)";
+  $("mDlg").showModal();
+}
+$("mClose").onclick = () => $("mDlg").close();
+$("mCopy").onclick = async () => { $("mDlg").close(); try { await navigator.clipboard.writeText(menuMsg.text); toast("Teks disalin"); } catch (e) {} };
+$("mEdit").onclick = () => { $("mDlg").close(); startEdit(menuScope, menuMsg); };
+$("mDel").onclick = () => {
+  $("mDlg").close(); if (!confirm("Hapus pesan ini? Pesan hilang untuk semua orang.")) return;
+  send({t:"msg_del", scope:menuScope, user: menuScope === "dm" ? dmWith : "", id:menuMsg.id});
+};
+// penulis: edit dan teks sekali lihat
+const comp = {room:{input:"cText", bar:"cBar", txt:"cBarTxt", edit:"", once:false, ph:"Tulis pesan…"}, dm:{input:"dmText", bar:"dmBar", txt:"dmBarTxt", edit:"", once:false, ph:"Tulis pesan pribadi…"}};
+function drawComp(scope){
+  const c = comp[scope], on = !!(c.edit || c.once);
+  $(c.bar).classList.toggle("hide", !on);
+  $(c.txt).textContent = c.edit ? "✏ Mengedit pesan" : c.once ? "🔥 Teks sekali lihat: penerima hanya bisa membukanya satu kali" : "";
+  $(c.input).placeholder = c.once ? "Tulis teks sekali lihat…" : c.ph;
+}
+function startEdit(scope, m){ const c = comp[scope]; c.edit = m.id; c.once = false; $(c.input).value = m.text; drawComp(scope); $(c.input).focus(); }
+function resetComp(scope){ const c = comp[scope]; c.edit = ""; c.once = false; $(c.input).value = ""; drawComp(scope); }
+$("cBarX").onclick = () => resetComp("room"); $("dmBarX").onclick = () => resetComp("dm");
+function submitText(scope){
+  const c = comp[scope], t = $(c.input).value.trim(); if (!t) return;
+  const to = scope === "dm" ? dmWith : "";
+  if (c.edit) send({t:"msg_edit", scope, user:to, id:c.edit, text:t});
+  else if (scope === "dm") send({t:"dm", user:to, text:t, once:c.once});
+  else send({t:"chat", text:t, once:c.once});
+  resetComp(scope);
+}
+// lampiran
+let attScope = "", attOnce = false;
+function openAtt(scope){ attScope = scope; $("attDlg").showModal(); }
+$("cAtt").onclick = () => openAtt("room"); $("dmAtt").onclick = () => openAtt("dm");
+$("attClose").onclick = () => $("attDlg").close();
+$("attPhoto").onclick = () => { attOnce = false; $("attDlg").close(); $("filePick").value = ""; $("filePick").click(); };
+$("attPhotoOnce").onclick = () => { attOnce = true; $("attDlg").close(); $("filePick").value = ""; $("filePick").click(); };
+$("attTextOnce").onclick = () => { $("attDlg").close(); const c = comp[attScope]; c.once = true; c.edit = ""; drawComp(attScope); $(c.input).focus(); };
+$("attVoiceOnce").onclick = () => { $("attDlg").close(); startRec(attScope, true); };
+function target(scope){ return scope === "dm" ? dmWith : (room === "umum" ? "" : room.slice(2)); }
+async function uploadMedia(scope, kind, blob, extra){
+  const q = new URLSearchParams({kind, scope, to: target(scope), ...extra});
+  toast(kind === "image" ? "Mengirim foto…" : "Mengirim pesan suara…");
+  try {
+    const r = await fetch("/api/upload?" + q, {method:"POST", credentials:"same-origin", body:blob});
+    if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.error || ("Galat " + r.status)); }
+    $("toast").classList.add("hide");
+  } catch (er) { toast("Gagal mengirim: " + er.message); }
+}
+$("filePick").onchange = async () => {
+  const f = $("filePick").files[0]; if (!f) return;
+  const scope = attScope, once = attOnce;
+  try {
+    let blob = f, w = 0, hh = 0;
+    if (f.type !== "image/gif" || f.size > 4.5e6) {   // kecilkan foto di HP supaya hemat kuota
+      const bmp = await createImageBitmap(f);
+      const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      w = Math.round(bmp.width * s); hh = Math.round(bmp.height * s);
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = hh; cv.getContext("2d").drawImage(bmp, 0, 0, w, hh); bmp.close && bmp.close();
+      blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.82));
+    }
+    await uploadMedia(scope, "image", blob, {once: once ? "1" : "0", w, h: hh});
+  } catch (er) { toast("Foto tidak bisa dibaca"); }
+};
+// rekam pesan suara
+let rec = null;
+async function startRec(scope, once){
+  if (rec) return;
+  if (!(await initMic())) return;
+  const types = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
+  const type = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type) { toast("Browser ini belum bisa merekam pesan suara"); return; }
+  const mr = new MediaRecorder(mic, {mimeType:type, audioBitsPerSecond:32000}), chunks = [];
+  rec = {mr, scope, once, start: Date.now(), cancel:false};
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  mr.onstop = () => {
+    const r = rec; rec = null; clearInterval(r.timer); $("recDlg").open && $("recDlg").close();
+    if (r.cancel) return;
+    const dur = (Date.now() - r.start) / 1000;
+    if (dur < 0.7) { toast("Pesan suara terlalu pendek"); return; }
+    uploadMedia(r.scope, "voice", new Blob(chunks, {type}), {once: r.once ? "1" : "0", dur: dur.toFixed(1)});
+  };
+  mr.start(250);
+  $("recTitle").textContent = once ? "🔥 Merekam pesan suara sekali dengar" : "Merekam pesan suara";
+  $("recTime").textContent = "0:00";
+  rec.timer = setInterval(() => { const s = (Date.now() - rec.start) / 1000; $("recTime").textContent = fmtDur(s); if (s >= 180) rec.mr.stop(); }, 250);
+  $("recDlg").showModal();
+}
+$("recSend").onclick = () => rec && rec.mr.stop();
+$("recCancel").onclick = () => { if (rec) { rec.cancel = true; rec.mr.stop(); } };
+$("recDlg").addEventListener("cancel", e => { e.preventDefault(); if (rec) { rec.cancel = true; rec.mr.stop(); } });
+$("cMic").onclick = () => startRec("room", false); $("dmMic").onclick = () => startRec("dm", false);
+// sekali lihat
+function showViewer(src, once, info, text){
+  const b = $("vBody"); b.textContent = "";
+  if (text !== undefined) { const t = document.createElement("div"); t.className = "vt"; t.textContent = text; b.append(t); }
+  else if (once === "voice") { const a = document.createElement("audio"); a.controls = true; a.autoplay = true; a.src = src; b.append(a); }
+  else { const img = document.createElement("img"); img.src = src; img.alt = ""; img.draggable = false; img.oncontextmenu = e => e.preventDefault(); b.append(img); }
+  $("vInfo").textContent = info; $("viewer").classList.remove("hide"); $("vClose").focus();
+  $("viewer").dataset.blob = src.startsWith("blob:") ? src : "";
+}
+$("vClose").onclick = () => { const v = $("viewer"); if (v.dataset.blob) URL.revokeObjectURL(v.dataset.blob); $("vBody").textContent = ""; v.classList.add("hide"); };
+async function openOnce(scope, m){
+  const label = KIND[m.kind] || "pesan";
+  if (!confirm("Buka " + label + " sekali lihat dari " + m.name + "? Setelah ditutup tidak bisa dibuka lagi.")) return;
+  if (!m.kind) { send({t:"reveal", scope, user: scope === "dm" ? dmWith : "", id:m.id}); return; }
+  try {
+    const r = await fetch("/api/media/" + m.media, {credentials:"same-origin", cache:"no-store"});
+    if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.error || "tidak bisa dibuka"); }
+    const url = URL.createObjectURL(await r.blob());
+    showViewer(url, m.kind === "voice" ? "voice" : true, "🔥 Sekali lihat: akan hilang setelah ditutup");
+  } catch (er) { toast(er.message); }
+}
+function showOnceText(text){ showViewer("", true, "🔥 Sekali lihat: akan hilang setelah ditutup", text); }
+
 // ---------- pesan pribadi ----------
 function openDM(u){
   dmWith = u; tab = "dm"; $("dmLog").textContent = ""; layout(); drawDmHead(); send({t:"dm_open", user:u});
@@ -859,14 +1056,11 @@ function drawDmHead(){
   const a = $("dmAv"); a.textContent = ""; a.append(avatar(f.name, f.color, f.emoji));
 }
 function addDm(x){
-  const log = $("dmLog"), mine = x.from === me.user;
+  const log = $("dmLog");
   if (log.firstChild && log.firstChild.className === "sys" && log.childElementCount === 1) log.textContent = "";
-  const d = document.createElement("div"); d.className = "msg" + (mine ? " mine" : "");
-  const b = document.createElement("div"); b.className = "x"; b.textContent = x.text;
-  const t = document.createElement("span"); t.className = "tm"; t.textContent = hhmm(x.at); b.append(t);
-  d.append(b); log.append(d); log.scrollTop = log.scrollHeight;
+  log.append(msgEl("dm", normDm(x))); log.scrollTop = log.scrollHeight;
 }
-$("fDm").onsubmit = e => { e.preventDefault(); const t = $("dmText").value.trim(); if (!t) return; send({t:"dm", user:dmWith, text:t}); $("dmText").value = ""; };
+$("fDm").onsubmit = e => { e.preventDefault(); submitText("dm"); };
 $("dmBack").onclick = () => { dmWith = ""; tab = "teman"; layout(); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "dm" && dmWith) send({t:"dm_read", user:dmWith}); });
 

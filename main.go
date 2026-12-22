@@ -225,6 +225,7 @@ func (a *app) users(w http.ResponseWriter, r *http.Request) {
 		}
 		a.hub.kick(u)
 		a.push.unsubscribe(u, "")
+		go a.hub.media.removeWhere(func(x mediaMeta) bool { return x.Owner == u || x.Peer == u })
 		writeJ(w, 200, map[string]bool{"ok": true})
 	default:
 		fail(w, 405, "tidak diizinkan")
@@ -393,8 +394,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var m struct {
-			T, Code, Text, User, Pass string
-			On, Opus, Make            bool
+			T, Code, Text, User, Pass, Scope, ID string
+			On, Opus, Make, Once                 bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
@@ -407,7 +408,7 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		case "stop":
 			a.hub.setTalk(c, false)
 		case "chat":
-			a.hub.chat(c, m.Text)
+			a.hub.chat(c, m.Text, m.Once)
 		case "deaf":
 			a.hub.setDeaf(c, m.On)
 		case "friend_add", "friend_accept", "friend_decline", "friend_remove", "friend_cancel":
@@ -429,7 +430,13 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		case "invite":
 			a.hub.invite(c, m.User)
 		case "dm":
-			a.hub.dmSend(c, m.User, m.Text)
+			a.hub.dmSend(c, m.User, m.Text, m.Once)
+		case "msg_edit":
+			a.hub.msgEdit(c, msgOp{Scope: m.Scope, With: m.User, ID: m.ID, Text: m.Text})
+		case "msg_del":
+			a.hub.msgDelete(c, msgOp{Scope: m.Scope, With: m.User, ID: m.ID})
+		case "reveal":
+			a.hub.reveal(c, msgOp{Scope: m.Scope, With: m.User, ID: m.ID})
 		case "dm_open":
 			a.hub.dmOpen(c, m.User)
 		case "dm_read":
@@ -467,6 +474,7 @@ func main() {
 	}
 	a := &app{st: st, hub: newHub(st), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}, push: ps}
 	a.hub.push = ps
+	a.hub.media = openMedia(*dir)
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux := http.NewServeMux()
@@ -483,6 +491,8 @@ func main() {
 	mux.HandleFunc("/api/config", a.config)
 	mux.HandleFunc("/api/profile", a.profile)
 	mux.HandleFunc("/api/push", a.pushAPI)
+	mux.HandleFunc("/api/upload", a.upload)
+	mux.HandleFunc("/api/media/", a.serveMedia)
 	mux.HandleFunc("/ws", a.ws)
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -17,6 +17,7 @@ type dmMsg struct {
 	From string `json:"from"`
 	Text string `json:"text"`
 	At   int64  `json:"at"`
+	msgBody
 }
 
 type dms struct {
@@ -53,25 +54,34 @@ func (d *dms) loadLocked(k string) []dmMsg {
 	return l
 }
 
-func (d *dms) add(from, to, text string) (dmMsg, error) {
+func (d *dms) add(from, to string, m dmMsg) (dmMsg, []string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	k := pairKey(from, to)
-	m := dmMsg{From: from, Text: text, At: time.Now().UnixMilli()}
+	m.From, m.At = from, time.Now().UnixMilli()
+	if m.ID == "" {
+		m.ID = randHex(8)
+	}
 	l := append(d.loadLocked(k), m)
+	var dropped []string // media dari pesan lama yang terbuang
 	if len(l) > maxDM {
+		for _, x := range l[:len(l)-maxDM] {
+			if x.Media != "" {
+				dropped = append(dropped, x.Media)
+			}
+		}
 		l = l[len(l)-maxDM:]
 	}
 	d.cache[k] = l
 	if err := writeJSON(filepath.Join(d.dir, k+".json"), l); err != nil {
-		return m, errors.New("pesan gagal disimpan")
+		return m, nil, errors.New("pesan gagal disimpan")
 	}
 	if d.unread[to] == nil {
 		d.unread[to] = map[string]int{}
 	}
 	d.unread[to][from]++
 	writeJSON(filepath.Join(d.dir, "unread.json"), d.unread)
-	return m, nil
+	return m, dropped, nil
 }
 
 func (d *dms) history(a, b string) []dmMsg {
@@ -147,15 +157,9 @@ func (c *client) rateOK(now time.Time) bool {
 	return true
 }
 
-func (h *hub) dmSend(c *client, other, text string) {
-	other = strings.ToLower(strings.TrimSpace(other))
+func (h *hub) dmSend(c *client, other, text string, once bool) {
 	text = cleanText(text)
 	if text == "" {
-		return
-	}
-	me := c.user.User
-	if !h.st.fr.isFriend(me, other) || h.st.bl.either(me, other) {
-		c.sendJSON(map[string]any{"t": "error", "msg": "Pesan pribadi hanya bisa ke teman"})
 		return
 	}
 	h.mu.Lock()
@@ -165,21 +169,44 @@ func (h *hub) dmSend(c *client, other, text string) {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Pelan-pelan, tunggu beberapa detik"})
 		return
 	}
-	m, err := h.st.dm.add(me, other, text)
-	if err != nil {
+	if err := h.dmPost(c.user, other, dmMsg{Text: text, msgBody: msgBody{Once: once}}); err != nil {
 		c.sendJSON(map[string]any{"t": "error", "msg": err.Error()})
-		return
+	}
+}
+
+// dmPost menyimpan dan mengirim pesan pribadi (teks atau media).
+func (h *hub) dmPost(from User, other string, m dmMsg) error {
+	other = strings.ToLower(strings.TrimSpace(other))
+	me := from.User
+	if !h.st.fr.isFriend(me, other) || h.st.bl.either(me, other) {
+		return errors.New("Pesan pribadi hanya bisa ke teman")
+	}
+	m, dropped, err := h.st.dm.add(me, other, m)
+	if err != nil {
+		return err
+	}
+	for _, x := range dropped {
+		go h.media.remove(x)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.toUserLocked(me, map[string]any{"t": "dm", "with": other, "msg": m})
-	h.toUserLocked(other, map[string]any{"t": "dm", "with": me, "name": c.user.Name, "msg": m})
+	h.toUserLocked(me, map[string]any{"t": "dm", "with": other, "msg": viewDM(m, me)})
+	h.toUserLocked(other, map[string]any{"t": "dm", "with": me, "name": from.Name, "msg": viewDM(m, other)})
 	h.pushFriendsLocked(other)
-	body := text
+	body := m.Text
+	switch {
+	case m.Once:
+		body = "🔥 Pesan sekali lihat"
+	case m.Kind == "image":
+		body = "📷 Foto"
+	case m.Kind == "voice":
+		body = "🎤 Pesan suara"
+	}
 	if len([]rune(body)) > 120 {
 		body = string([]rune(body)[:120]) + "…"
 	}
-	h.pushLocked(other, "Pesan dari "+c.user.Name, body, "/?dm="+me, "dm-"+me, 86400)
+	h.pushLocked(other, "Pesan dari "+from.Name, body, "/?dm="+me, "dm-"+me, 86400)
+	return nil
 }
 
 func (h *hub) dmOpen(c *client, other string) {
@@ -190,7 +217,11 @@ func (h *hub) dmOpen(c *client, other string) {
 		return
 	}
 	h.st.dm.read(me, other)
-	c.sendJSON(map[string]any{"t": "dm_hist", "with": other, "msgs": h.st.dm.history(me, other)})
+	l := h.st.dm.history(me, other)
+	for i := range l {
+		l[i] = viewDM(l[i], me)
+	}
+	c.sendJSON(map[string]any{"t": "dm_hist", "with": other, "msgs": l})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pushFriendsLocked(me)

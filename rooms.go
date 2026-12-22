@@ -137,6 +137,9 @@ func (h *hub) deleteRoomLocked(id, msg string, close bool, by string) {
 		delete(h.rooms, id)
 	}
 	os.Remove(roomPath(h.dir, id))
+	if h.media != nil {
+		go h.media.removeWhere(func(x mediaMeta) bool { return x.Scope == "room" && x.Room == id })
+	}
 	if close {
 		h.closed[strings.TrimPrefix(id, "f:")] = by
 		writeJSON(h.closedPath(), h.closed)
