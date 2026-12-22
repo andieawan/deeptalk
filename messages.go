@@ -13,24 +13,39 @@ import (
 )
 
 type msgBody struct {
-	ID      string   `json:"id,omitempty"`
-	Kind    string   `json:"kind,omitempty"` // "" teks, "image", "voice"
-	Media   string   `json:"media,omitempty"`
-	Dur     float64  `json:"dur,omitempty"`
-	W       int      `json:"w,omitempty"`
-	H       int      `json:"h,omitempty"`
-	Once    bool     `json:"once,omitempty"`
-	Edited  bool     `json:"edited,omitempty"`
-	Deleted bool     `json:"deleted,omitempty"`
-	Viewed  []string `json:"viewed,omitempty"` // hanya disimpan di server, tidak dikirim
-	Opened  bool     `json:"opened,omitempty"` // untuk penerima: sudah dibuka
-	Opens   int      `json:"opens,omitempty"`  // untuk pengirim: berapa orang sudah membuka
+	ID      string              `json:"id,omitempty"`
+	Kind    string              `json:"kind,omitempty"` // "" teks, "image", "voice"
+	Media   string              `json:"media,omitempty"`
+	Dur     float64             `json:"dur,omitempty"`
+	W       int                 `json:"w,omitempty"`
+	H       int                 `json:"h,omitempty"`
+	Once    bool                `json:"once,omitempty"`
+	Edited  bool                `json:"edited,omitempty"`
+	Deleted bool                `json:"deleted,omitempty"`
+	Viewed  []string            `json:"viewed,omitempty"` // hanya disimpan di server, tidak dikirim
+	Opened  bool                `json:"opened,omitempty"` // untuk penerima: sudah dibuka
+	Opens   int                 `json:"opens,omitempty"`  // untuk pengirim: berapa orang sudah membuka
+	Reply   *replyRef           `json:"reply,omitempty"`
+	Reacts  map[string][]string `json:"reacts,omitempty"`
+}
+
+type replyRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Snip string `json:"snip"`
 }
 
 // view menyiapkan pesan untuk dilihat seseorang: isi sekali lihat dan pesan terhapus disembunyikan.
 func view(b msgBody, text, sender, viewer string) (msgBody, string) {
 	if b.Deleted {
 		return msgBody{ID: b.ID, Deleted: true}, ""
+	}
+	if len(b.Reacts) > 0 { // salinan supaya aman dikirim
+		r := make(map[string][]string, len(b.Reacts))
+		for k, v := range b.Reacts {
+			r[k] = append([]string(nil), v...)
+		}
+		b.Reacts = r
 	}
 	if b.Once {
 		text = ""

@@ -20,6 +20,12 @@ HP cukup membuka halamannya di Chrome.
   - Sekali lihat: foto, teks, dan pesan suara yang hanya bisa dibuka satu kali per penerima; pengirim melihat berapa orang sudah membuka. Di pesan pribadi, isinya langsung dihapus dari server setelah dibuka.
   - Media di `data/media/`, hanya bisa diambil oleh anggota ruang atau kedua pihak pesan pribadi; jenis file diperiksa dari isinya; batas 5 MB foto / 4 MB suara, 10 unggahan per menit; dihapus otomatis setelah 30 hari atau saat pesannya dihapus.
 - **Tanda sinyal**: bar sinyal di avatar tiap orang (hijau bagus, kuning sedang, merah berkedip lemah) dan ping di profilnya. Dinilai dari ping ke server tiap 5 detik, suara yang gagal terkirim dari HP-nya, dan laporan pendengar bila suara orang itu tersendat. Orang yang sinyalnya lemah juga diberi tahu di HP-nya sendiri.
+- **Fitur sosial** (dari Discord, Telegram, WhatsApp, Zello):
+  - Balas pesan tertentu (kutipan bisa diketuk untuk melompat ke pesan aslinya), reaksi emoji 👍 ❤️ 😂 😮 😢 🙏 (satu orang satu reaksi).
+  - @sebut nama dengan saran otomatis; yang disebut mendapat pemberitahuan dan notifikasi.
+  - Sematkan pesan di ruang (pemilik frekuensi/admin), mode lambat (Umum bawaan 3 detik), bisukan bicara seseorang di ruang (chat tetap bisa).
+  - Pesan pribadi: “sedang mengetik…” dan tanda ✓ terkirim / ✓✓ dibaca.
+  - Status: Online, Sibuk, Jangan ganggu (tanpa notifikasi), Tak terlihat (tampak offline bagi teman).
 - **Putar ulang suara**: setiap kali seseorang selesai bicara, muncul gelembung suara di chat dengan tombol ▶ Putar ulang. Rekaman disimpan sementara di HP pendengar saja (10 terakhir, maksimal 2 menit), tidak di server, dan hilang saat pindah ruang atau menutup halaman.
 - **Mode bicara**: Tahan, Ketuk, atau **Otomatis** (lepas tangan): suara langsung terkirim saat ada suara di mikrofon, dengan pra-rekam 0,3 detik supaya awal kata tidak terpotong, berhenti setelah 0,9 detik diam, meter level dan pengatur kepekaan. Tombol bicara menjadi jeda/lanjut mikrofon. Disarankan memakai earphone.
 - **Hapus dan tutup frekuensi**: pemilik bisa menghapus frekuensinya (semua orang dipindah ke Umum, riwayat dihapus, kode bisa dipakai lagi). Pengguna bisa melaporkan frekuensi (⚑). Admin memegang kendali penuh: daftar semua frekuensi di menu Kelola, bisa masuk walau dikunci/bersandi, dan bisa **menutup** frekuensi mana pun; kode yang ditutup admin tidak bisa dibuat lagi sampai admin membukanya (`data/rooms/_ditutup.json`).

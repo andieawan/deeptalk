@@ -72,7 +72,7 @@ func profileJSON(u *User) map[string]any {
 	if tags == nil {
 		tags = []string{}
 	}
-	return map[string]any{"user": u.User, "name": u.Name, "admin": u.Admin, "color": u.colorOr(), "emoji": u.Emoji, "bio": u.Bio, "tags": tags}
+	return map[string]any{"user": u.User, "name": u.Name, "admin": u.Admin, "color": u.colorOr(), "emoji": u.Emoji, "bio": u.Bio, "tags": tags, "status": u.Status}
 }
 
 func (u *User) colorOr() string {

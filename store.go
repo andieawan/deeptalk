@@ -31,6 +31,7 @@ type User struct {
 	Emoji  string   `json:"emoji,omitempty"`
 	Bio    string   `json:"bio,omitempty"`
 	Tags   []string `json:"tags,omitempty"`
+	Status string   `json:"status,omitempty"`
 }
 
 type session struct {

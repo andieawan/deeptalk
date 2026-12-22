@@ -45,6 +45,7 @@ type client struct {
 	passFail []time.Time
 	net      netState
 	session  string
+	slowAt   time.Time
 	out      chan outMsg
 	done     chan struct{}
 	once     sync.Once
@@ -93,6 +94,14 @@ type room struct {
 	dirty    bool
 	kicked   map[string]bool // dikeluarkan pemilik, tidak bisa masuk lagi
 	invited  map[string]bool // diajak teman di dalam, boleh masuk walau dikunci/bersandi
+	pinned   string          // id pesan yang disematkan
+	slow     int             // mode lambat: jeda chat (detik) untuk anggota biasa
+	muted    map[string]bool // dibisukan bicaranya oleh pemilik/admin
+}
+
+// canModerate: pemilik frekuensi atau admin (di Umum hanya admin).
+func (r *room) canModerate(c *client) bool {
+	return c.user.Admin || (r.id != lobby && c.user.User == r.owner)
 }
 
 func (r *room) canManage(c *client) bool {
@@ -170,15 +179,17 @@ type member struct {
 	Admin   bool     `json:"admin,omitempty"`
 	Sig     int      `json:"sig"`
 	Rtt     int      `json:"rtt,omitempty"`
+	Muted   bool     `json:"muted,omitempty"`
+	Status  string   `json:"status,omitempty"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags, c.user.Admin, c.net.sig, c.net.rtt})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags, c.user.Admin, c.net.sig, c.net.rtt, r.muted[c.user.User], visibleStatus(c.user.Status)})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
-	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.passHash != ""})
+	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.passHash != "", "slow": r.slow, "pin": h.pinInfoLocked(r)})
 	for c := range r.members {
 		c.send(opText, b)
 	}
@@ -509,6 +520,10 @@ func (h *hub) setTalk(c *client, on bool) {
 	if c.room == "" || c.talking == on {
 		return
 	}
+	if r := h.rooms[c.room]; on && r != nil && r.muted[c.user.User] {
+		c.sendJSON(map[string]any{"t": "busy", "msg": "Kamu dibisukan oleh pemilik ruang ini. Chat tetap bisa."})
+		return
+	}
 	if on && c.room == lobby && !c.user.Admin {
 		n := 0
 		for o := range h.rooms[lobby].members {
@@ -557,7 +572,7 @@ func (h *hub) audio(c *client, p []byte) {
 		return
 	}
 	r := h.rooms[c.room]
-	if r == nil {
+	if r == nil || r.muted[c.user.User] {
 		return
 	}
 	b := make([]byte, 2+len(p))
@@ -578,7 +593,7 @@ func cleanText(t string) string {
 	return t
 }
 
-func (h *hub) chat(c *client, text string, once bool) {
+func (h *hub) chat(c *client, text string, once bool, reply string) {
 	text = cleanText(text)
 	if text == "" {
 		return
@@ -594,7 +609,12 @@ func (h *hub) chat(c *client, text string, once bool) {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Pelan-pelan, tunggu beberapa detik"})
 		return
 	}
-	h.postLocked(r, chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli(), msgBody: msgBody{ID: randHex(8), Once: once}})
+	if !h.slowOK(c, r) {
+		return
+	}
+	m := chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli(), msgBody: msgBody{ID: randHex(8), Once: once, Reply: h.roomReplyLocked(r, reply)}}
+	h.postLocked(r, m)
+	h.mentionsLocked(r, c, m)
 }
 
 // kick memutus semua sambungan milik akun (misalnya setelah akun dihapus).
@@ -623,6 +643,7 @@ type friendInfo struct {
 	Emoji  string `json:"emoji,omitempty"`
 	Push   bool   `json:"push,omitempty"` // bisa diajak lewat notifikasi walau offline
 	Unread int    `json:"unread,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 func (h *hub) presenceLocked(u string) (online bool, where string) {
@@ -667,6 +688,11 @@ func (h *hub) pushFriendsLocked(u string) {
 			continue
 		}
 		i.Online, i.Where = h.presenceLocked(f)
+		if st := h.st.status(f); st == "hidden" {
+			i.Online, i.Where = false, "" // tak terlihat: tampak offline bagi teman
+		} else if i.Online {
+			i.Status = st
+		}
 		i.Push = h.push != nil && h.push.has(f)
 		i.Unread = h.st.dm.unreadFrom(u, f)
 		list = append(list, i)
@@ -787,7 +813,7 @@ func (h *hub) awayLocked(u string) bool {
 }
 
 func (h *hub) pushLocked(u, title, body, url, tag string, ttl int) {
-	if h.push == nil || !h.awayLocked(u) {
+	if h.push == nil || !h.awayLocked(u) || h.st.status(u) == "dnd" {
 		return
 	}
 	h.push.notify(u, map[string]any{"title": title, "body": body, "url": url, "tag": tag}, ttl)

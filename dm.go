@@ -25,12 +25,14 @@ type dms struct {
 	dir    string
 	cache  map[string][]dmMsg
 	unread map[string]map[string]int // penerima -> pengirim -> jumlah belum dibaca
+	seen   map[string]map[string]int64
 }
 
 func openDMs(dir string) *dms {
 	d := &dms{dir: filepath.Join(dir, "dm"), cache: map[string][]dmMsg{}, unread: map[string]map[string]int{}}
 	os.MkdirAll(d.dir, 0700)
 	readJSON(filepath.Join(d.dir, "unread.json"), &d.unread)
+	readJSON(filepath.Join(d.dir, "seen.json"), &d.seen)
 	return d
 }
 
@@ -157,7 +159,7 @@ func (c *client) rateOK(now time.Time) bool {
 	return true
 }
 
-func (h *hub) dmSend(c *client, other, text string, once bool) {
+func (h *hub) dmSend(c *client, other, text string, once bool, reply string) {
 	text = cleanText(text)
 	if text == "" {
 		return
@@ -169,7 +171,8 @@ func (h *hub) dmSend(c *client, other, text string, once bool) {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Pelan-pelan, tunggu beberapa detik"})
 		return
 	}
-	if err := h.dmPost(c.user, other, dmMsg{Text: text, msgBody: msgBody{Once: once}}); err != nil {
+	other = strings.ToLower(strings.TrimSpace(other))
+	if err := h.dmPost(c.user, other, dmMsg{Text: text, msgBody: msgBody{Once: once, Reply: h.dmReply(c.user.User, other, reply)}}); err != nil {
 		c.sendJSON(map[string]any{"t": "error", "msg": err.Error()})
 	}
 }
@@ -217,19 +220,29 @@ func (h *hub) dmOpen(c *client, other string) {
 		return
 	}
 	h.st.dm.read(me, other)
+	at := h.st.dm.markSeen(me, other)
 	l := h.st.dm.history(me, other)
 	for i := range l {
 		l[i] = viewDM(l[i], me)
 	}
-	c.sendJSON(map[string]any{"t": "dm_hist", "with": other, "msgs": l})
+	c.sendJSON(map[string]any{"t": "dm_hist", "with": other, "msgs": l, "seen": h.st.dm.seenAt(other, me)})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pushFriendsLocked(me)
+	if h.st.status(me) != "hidden" {
+		h.toUserLocked(other, map[string]any{"t": "dm_seen", "with": me, "at": at})
+	}
 }
 
 func (h *hub) dmRead(c *client, other string) {
-	h.st.dm.read(c.user.User, strings.ToLower(strings.TrimSpace(other)))
+	other = strings.ToLower(strings.TrimSpace(other))
+	me := c.user.User
+	h.st.dm.read(me, other)
+	at := h.st.dm.markSeen(me, other)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.pushFriendsLocked(c.user.User)
+	h.pushFriendsLocked(me)
+	if h.st.status(me) != "hidden" {
+		h.toUserLocked(other, map[string]any{"t": "dm_seen", "with": me, "at": at})
+	}
 }

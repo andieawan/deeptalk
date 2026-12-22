@@ -24,6 +24,9 @@ type roomFile struct {
 	PassSalt string    `json:"passSalt,omitempty"`
 	PassHash string    `json:"passHash,omitempty"`
 	Kicked   []string  `json:"kicked,omitempty"`
+	Pinned   string    `json:"pinned,omitempty"`
+	Slow     int       `json:"slow,omitempty"`
+	Muted    []string  `json:"muted,omitempty"`
 	History  []chatMsg `json:"history"`
 	Updated  time.Time `json:"updated"`
 }
@@ -52,7 +55,11 @@ func (r *room) checkPass(p string) bool {
 }
 
 func newRoom(id string) *room {
-	return &room{id: id, members: map[*client]bool{}, kicked: map[string]bool{}, invited: map[string]bool{}, updated: time.Now()}
+	r := &room{id: id, members: map[*client]bool{}, kicked: map[string]bool{}, invited: map[string]bool{}, muted: map[string]bool{}, updated: time.Now()}
+	if id == lobby {
+		r.slow = 3 // Umum ramai: bawaan jeda chat 3 detik
+	}
+	return r
 }
 
 // loadRoom membaca ruang dari berkas; nil bila belum pernah ada.
@@ -63,6 +70,13 @@ func (h *hub) loadRoom(id string) *room {
 	}
 	r := newRoom(id)
 	r.owner, r.locked, r.passSalt, r.passHash, r.history, r.updated = f.Owner, f.Locked, f.PassSalt, f.PassHash, f.History, f.Updated
+	r.pinned, r.slow = f.Pinned, f.Slow
+	if id == lobby && r.slow == 0 {
+		r.slow = 3
+	}
+	for _, m := range f.Muted {
+		r.muted[m] = true
+	}
 	for _, k := range f.Kicked {
 		r.kicked[k] = true
 	}
@@ -76,7 +90,7 @@ func (h *hub) saveRoomLocked(r *room) {
 	if !r.dirty || h.dir == "" {
 		return
 	}
-	f := roomFile{Owner: r.owner, Locked: r.locked, PassSalt: r.passSalt, PassHash: r.passHash, Kicked: keys(r.kicked), History: r.history, Updated: r.updated}
+	f := roomFile{Owner: r.owner, Locked: r.locked, PassSalt: r.passSalt, PassHash: r.passHash, Kicked: keys(r.kicked), Pinned: r.pinned, Slow: r.slow, Muted: keys(r.muted), History: r.history, Updated: r.updated}
 	if f.History == nil {
 		f.History = []chatMsg{}
 	}

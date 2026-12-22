@@ -426,10 +426,10 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var m struct {
-			T, Code, Text, User, Pass, Scope, ID string
-			N, Tx, Rx                            int64
-			Bad                                  map[string]int
-			On, Opus, Make, Once                 bool
+			T, Code, Text, User, Pass, Scope, ID, Reply string
+			N, Tx, Rx                                   int64
+			Bad                                         map[string]int
+			On, Opus, Make, Once                        bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
@@ -442,7 +442,7 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		case "stop":
 			a.hub.setTalk(c, false)
 		case "chat":
-			a.hub.chat(c, m.Text, m.Once)
+			a.hub.chat(c, m.Text, m.Once, m.Reply)
 		case "deaf":
 			a.hub.setDeaf(c, m.On)
 		case "friend_add", "friend_accept", "friend_decline", "friend_remove", "friend_cancel":
@@ -464,7 +464,19 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 		case "invite":
 			a.hub.invite(c, m.User)
 		case "dm":
-			a.hub.dmSend(c, m.User, m.Text, m.Once)
+			a.hub.dmSend(c, m.User, m.Text, m.Once, m.Reply)
+		case "react":
+			a.hub.react(c, msgOp{Scope: m.Scope, With: m.User, ID: m.ID, Text: m.Text})
+		case "pin":
+			a.hub.moderate(c, "pin", "", m.ID, 0, false)
+		case "room_mute":
+			a.hub.moderate(c, "mute", m.User, "", 0, m.On)
+		case "room_slow":
+			a.hub.moderate(c, "slow", "", "", int(m.N), false)
+		case "typing":
+			a.hub.typing(c, m.User)
+		case "status":
+			a.hub.setStatus(c, m.Text)
 		case "msg_edit":
 			a.hub.msgEdit(c, msgOp{Scope: m.Scope, With: m.User, ID: m.ID, Text: m.Text})
 		case "msg_del":
