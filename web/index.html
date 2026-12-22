@@ -182,6 +182,7 @@ dialog::backdrop{background:#000a}
       <div class="room"><b class="grow" id="rName"></b>
         <span id="rLock" class="muted hide" title="Frekuensi dikunci atau bersandi">🔒</span>
         <button class="small hide" id="bSet" type="button" aria-label="Atur frekuensi">⚙ Atur</button>
+        <button class="small hide" id="bRepRoom" type="button" aria-label="Laporkan frekuensi ini">⚑</button>
         <button class="small hide" id="bShare" type="button">Bagikan</button>
         <button class="small hide" id="bLeave" type="button">Keluar</button></div>
       <div id="tagHint" class="hint hide"><span class="grow">Isi minatmu supaya orang yang hobinya sama muncul paling depan.</span><button type="button" class="small primary" id="bTagHint">Isi</button></div>
@@ -240,6 +241,9 @@ dialog::backdrop{background:#000a}
     <header><h1 class="grow">Kelola</h1><button class="small back" type="button">Kembali</button></header>
     <h2>Laporan pengguna <span class="count" id="nRep"></span></h2>
     <div class="card" id="repList"></div>
+    <h2>Frekuensi <span class="count" id="nRooms"></span></h2>
+    <div class="card" id="roomList"></div>
+    <div id="closedBox" class="hide"><h2>Frekuensi ditutup</h2><div class="card" id="closedList"></div></div>
     <h2>Akun</h2>
     <div class="card list" id="uList"></div>
     <form id="fUser" class="card">
@@ -270,7 +274,7 @@ dialog::backdrop{background:#000a}
   <p class="muted" style="margin:6px 0">Pilih alasan. Admin akan melihat laporan ini beserta beberapa pesan terakhir orang itu di ruang ini.</p>
   <div id="repReasons"></div>
   <textarea id="repText" rows="2" maxlength="300" placeholder="Keterangan tambahan (boleh kosong)" aria-label="Keterangan"></textarea>
-  <label class="radio"><input type="checkbox" id="repBlock" checked> Blokir juga orang ini</label>
+  <label class="radio" id="repBlockRow"><input type="checkbox" id="repBlock" checked> Blokir juga orang ini</label>
   <div class="acts"><button class="primary" value="ok">Kirim laporan</button><button type="button" id="repCancel">Batal</button></div>
 </form></dialog>
 <dialog id="setDlg">
@@ -280,7 +284,7 @@ dialog::backdrop{background:#000a}
   <label for="setPass">Sandi masuk (kosongkan untuk tanpa sandi)</label>
   <input id="setPass" maxlength="32" autocomplete="off" placeholder="misal: kopi123">
   <p class="muted" style="margin:6px 0 0">Untuk mengeluarkan orang, ketuk fotonya lalu pilih <b>Keluarkan</b>. Orang yang dikeluarkan tidak bisa masuk lagi ke frekuensi ini.</p>
-  <div class="acts"><button type="button" class="primary" id="setSave">Simpan</button><button type="button" id="setClose">Tutup</button></div>
+  <div class="acts"><button type="button" class="primary" id="setSave">Simpan</button><button type="button" class="danger" id="setDel">Hapus frekuensi ini</button><button type="button" id="setClose">Tutup</button></div>
 </dialog>
 <div id="toast" class="hide" role="status"></div>
 <div id="inv" class="hide" role="alertdialog" aria-labelledby="invTxt"><div id="invTxt"></div><div class="row" style="margin-top:10px"><button type="button" class="primary grow" id="invYes">Gabung</button><button type="button" class="grow" id="invNo">Nanti</button></div></div>
@@ -867,9 +871,11 @@ $("invNo").onclick = () => $("inv").classList.add("hide");
 
 // ---------- blokir, laporan, pengaturan frekuensi ----------
 const REASONS = ["Kata-kata kasar atau menghina", "Spam atau iklan", "Konten tidak pantas", "Penipuan", "Mengganggu lewat suara", "Lainnya"];
-let repUser = "";
+let repUser = "", repRoom = false;
 function openReport(p){
-  repUser = p.user; $("repTitle").textContent = "Laporkan " + p.name;
+  repRoom = !p; repUser = p ? p.user : "";
+  $("repTitle").textContent = p ? "Laporkan " + p.name : "Laporkan frekuensi " + wantCode;
+  $("repBlockRow").classList.toggle("hide", repRoom);
   const box = $("repReasons"); box.textContent = "";
   REASONS.forEach((r, i) => { const l = document.createElement("label"); l.className = "radio"; const x = document.createElement("input"); x.type = "radio"; x.name = "rr"; x.value = r; x.checked = i === 0; l.append(x, r); box.append(l); });
   $("repText").value = ""; $("repBlock").checked = true; $("repDlg").showModal();
@@ -877,6 +883,7 @@ function openReport(p){
 $("fRep").onsubmit = e => {
   e.preventDefault();
   const r = (document.querySelector('input[name="rr"]:checked') || {}).value || "Lainnya", t = $("repText").value.trim();
+  if (repRoom) { send({t:"report_room", text: r + (t ? ": " + t : "")}); $("repDlg").close(); return; }
   send({t:"report", user:repUser, text: r + (t ? ": " + t : "")});
   if ($("repBlock").checked) send({t:"block", user:repUser, on:true});
   $("repDlg").close();
@@ -885,11 +892,21 @@ $("repCancel").onclick = () => $("repDlg").close();
 function drawRoomHead(){
   const inFreq = room && room !== "umum", owner = inFreq && me && (me.user === roomOwner || me.admin);
   $("bSet").classList.toggle("hide", !owner);
+  $("bRepRoom").classList.toggle("hide", !inFreq || owner);
+  $("setDel").textContent = me && me.admin && me.user !== roomOwner ? "Tutup frekuensi ini (admin)" : "Hapus frekuensi ini";
   $("rLock").classList.toggle("hide", !inFreq || !(roomLocked || roomPass));
   $("rLock").title = roomLocked ? "Dikunci" : "Memakai sandi";
 }
 $("bSet").onclick = () => { $("setCode").textContent = wantCode; $("setLock").checked = roomLocked; $("setPass").value = ""; $("setPass").placeholder = roomPass ? "(sandi terpasang, ketik untuk mengganti)" : "misal: kopi123"; $("setDlg").showModal(); };
 $("setClose").onclick = () => $("setDlg").close();
+$("bRepRoom").onclick = () => openReport(null);
+$("setDel").onclick = () => {
+  const admin = me.admin && me.user !== roomOwner;
+  const q = admin ? "Tutup frekuensi " + wantCode + "? Semua orang dipindah ke Umum, riwayatnya dihapus, dan kodenya tidak bisa dipakai lagi sampai admin membukanya."
+    : "Hapus frekuensi " + wantCode + "? Semua orang dipindah ke Umum dan riwayat chatnya dihapus.";
+  if (!confirm(q)) return;
+  $("setDlg").close(); send({t:"room_delete"});
+};
 $("setSave").onclick = () => {
   if ($("setLock").checked !== roomLocked) send({t:"room_lock", on:$("setLock").checked});
   const p = $("setPass").value.trim();
@@ -1034,19 +1051,43 @@ $("fPass").onsubmit = async e => {
   catch (er) { $("pErr").textContent = er.message; }
 };
 async function loadAdmin(){
-  const [us, reps] = await Promise.all([api("/api/admin/users"), api("/api/admin/reports")]);
+  const [us, reps, rooms] = await Promise.all([api("/api/admin/users"), api("/api/admin/reports"), api("/api/admin/rooms")]);
+  const closeRoom = async code => {
+    if (!confirm("Tutup frekuensi " + code + "? Semua orang dipindah ke Umum, riwayatnya dihapus, dan kodenya tidak bisa dipakai lagi sampai dibuka.")) return;
+    try { await api("/api/admin/rooms", {method:"POST", body:{code, action:"delete"}}); toast("Frekuensi " + code + " ditutup"); loadAdmin(); } catch (er) { toast(er.message); }
+  };
+  const rml = $("roomList"); rml.textContent = ""; $("nRooms").textContent = rooms.rooms.length ? "(" + rooms.rooms.length + ")" : "";
+  if (!rooms.rooms.length) rml.innerHTML = '<div class="muted">Belum ada frekuensi.</div>';
+  for (const x of rooms.rooms) {
+    const row = document.createElement("div"); row.className = "fr";
+    const info = (x.online ? "🟢 " + x.online + " online" : "kosong") + " · 👑 " + (x.ownerName || x.owner || "-") + (x.locked ? " · 🔒 dikunci" : "") + (x.haspass ? " · 🔑 sandi" : "") + " · " + x.messages + " pesan · " + hhmmDate(x.updated);
+    row.append(nameBox("📻 " + x.code, info),
+      btn("Masuk", "", () => { show("vMain"); tab = "freq"; go(x.code); layout(); }),
+      btn("Tutup", "danger", () => closeRoom(x.code)));
+    rml.append(row);
+  }
+  $("closedBox").classList.toggle("hide", !rooms.closed.length);
+  const cdl = $("closedList"); cdl.textContent = "";
+  for (const code of rooms.closed) {
+    const row = document.createElement("div"); row.className = "fr";
+    row.append(nameBox("📻 " + code, "Tidak bisa dipakai"), btn("Buka lagi", "", async () => { try { await api("/api/admin/rooms", {method:"POST", body:{code, action:"reopen"}}); loadAdmin(); } catch (er) { toast(er.message); } }));
+    cdl.append(row);
+  }
   const rl = $("repList"); rl.textContent = ""; $("nRep").textContent = reps.length ? "(" + reps.length + ")" : "";
   if (!reps.length) rl.innerHTML = '<div class="muted">Tidak ada laporan.</div>';
   for (const r of reps) {
     const d = document.createElement("div"); d.className = "rep";
-    const t = document.createElement("div"); const b = document.createElement("b"); b.textContent = r.targetName + " (@" + r.target + ")"; t.append(b);
+    const t = document.createElement("div"); const b = document.createElement("b");
+    b.textContent = r.room ? "📻 Frekuensi " + r.room + (r.targetName ? " (pemilik: " + r.targetName + ")" : "") : r.targetName + " (@" + r.target + ")"; t.append(b);
     const s = document.createElement("div"); s.className = "muted"; s.textContent = "dilaporkan " + r.fromName + " · " + r.where + " · " + hhmmDate(r.at);
     const why = document.createElement("div"); why.textContent = r.reason || "(tanpa alasan)";
     d.append(t, s, why);
     if (r.evidence && r.evidence.length) { const ev = document.createElement("div"); ev.className = "ev"; ev.textContent = r.evidence.join("\n"); d.append(ev); }
     else { const ev = document.createElement("div"); ev.className = "muted"; ev.textContent = "Tidak ada pesan chat terakhir (mungkin lewat suara)."; d.append(ev); }
     const row = document.createElement("div"); row.className = "row";
-    row.append(btn("Blokir akun", "danger", () => banUser(r.target, r.targetName, true)),
+    if (r.room) row.append(btn("Tutup frekuensi", "danger", () => closeRoom(r.room)), btn("Masuk lihat", "", () => { show("vMain"); tab = "freq"; go(r.room); layout(); }));
+    else row.append(btn("Blokir akun", "danger", () => banUser(r.target, r.targetName, true)));
+    row.append(
       btn("Abaikan", "", async () => { try { await api("/api/admin/reports", {method:"POST", body:{id:r.id}}); loadAdmin(); } catch (er) { toast(er.message); } }));
     d.append(row); rl.append(d);
   }

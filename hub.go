@@ -92,6 +92,7 @@ func (r *room) canManage(c *client) bool {
 
 type hub struct {
 	dir     string
+	closed  map[string]string // frekuensi yang ditutup admin
 	st      *store
 	push    *pusher
 	mu      sync.Mutex
@@ -103,6 +104,7 @@ type hub struct {
 func newHub(st *store) *hub {
 	h := &hub{dir: st.dir, st: st, rooms: map[string]*room{}, clients: map[*client]bool{}}
 	os.MkdirAll(filepath.Join(st.dir, "rooms"), 0700)
+	h.loadClosed()
 	if r := h.loadRoom(lobby); r != nil {
 		h.rooms[lobby] = r
 	} else {
@@ -255,6 +257,10 @@ func (h *hub) joinLocked(c *client, id, pass string) {
 	if c.room == id {
 		return
 	}
+	if code := strings.TrimPrefix(id, "f:"); id != lobby && h.closed[code] != "" && !c.user.Admin {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Frekuensi " + code + " sudah ditutup admin"})
+		return
+	}
 	r := h.rooms[id]
 	if r == nil {
 		if len(h.rooms) > 1000 {
@@ -342,6 +348,18 @@ func (h *hub) manage(c *client, op, user, text string, on bool) {
 		} else {
 			h.sysLocked(r, "Sandi frekuensi dihapus")
 		}
+	case "delete":
+		code := strings.TrimPrefix(r.id, "f:")
+		byAdmin := c.user.User != r.owner
+		msg := "Frekuensi " + code + " dihapus pemiliknya"
+		if byAdmin {
+			msg = "Frekuensi " + code + " ditutup admin"
+		}
+		h.deleteRoomLocked(r.id, msg, byAdmin, c.user.User)
+		if !byAdmin {
+			c.sendJSON(map[string]any{"t": "toast", "msg": "Frekuensi " + code + " sudah dihapus. Kodenya bisa dipakai lagi."})
+		}
+		return
 	case "kick":
 		user = strings.ToLower(strings.TrimSpace(user))
 		if user == r.owner || user == c.user.User {

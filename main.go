@@ -416,6 +416,10 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.manage(c, "lock", "", "", m.On)
 		case "room_pass":
 			a.hub.manage(c, "pass", "", m.Text, false)
+		case "room_delete":
+			a.hub.manage(c, "delete", "", "", false)
+		case "report_room":
+			a.hub.reportRoom(c, m.Text)
 		case "room_kick":
 			a.hub.manage(c, "kick", m.User, "", false)
 		case "block":
@@ -473,6 +477,7 @@ func main() {
 	mux.HandleFunc("/api/admin/users", a.users)
 	mux.HandleFunc("/api/admin/reports", a.reports)
 	mux.HandleFunc("/api/admin/ban", a.ban)
+	mux.HandleFunc("/api/admin/rooms", a.adminRooms)
 	mux.HandleFunc("/api/admin/reset", a.resetPass)
 	mux.HandleFunc("/api/register", a.register)
 	mux.HandleFunc("/api/config", a.config)

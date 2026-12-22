@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -94,7 +95,8 @@ type Report struct {
 	ID         string    `json:"id"`
 	From       string    `json:"from"`
 	FromName   string    `json:"fromName"`
-	Target     string    `json:"target"`
+	Target     string    `json:"target,omitempty"`
+	Room       string    `json:"room,omitempty"` // kode frekuensi bila yang dilaporkan frekuensinya
 	TargetName string    `json:"targetName"`
 	Reason     string    `json:"reason"`
 	Where      string    `json:"where"`
@@ -121,8 +123,8 @@ func (r *reports) add(rp Report) error {
 	for _, x := range r.l {
 		if x.From == rp.From && time.Since(x.At) < time.Hour {
 			n++
-			if x.Target == rp.Target {
-				return errors.New("Kamu sudah melaporkan orang ini, admin akan memeriksanya")
+			if x.Target == rp.Target && x.Room == rp.Room {
+				return errors.New("Kamu sudah melaporkan ini, admin akan memeriksanya")
 			}
 		}
 	}
@@ -152,7 +154,7 @@ func (r *reports) dismiss(id, target string) {
 	defer r.mu.Unlock()
 	l := r.l[:0]
 	for _, x := range r.l {
-		if x.ID == id || (target != "" && x.Target == target) {
+		if x.ID == id || (target != "" && x.Target == target) || (strings.HasPrefix(target, "f:") && x.Room == target[2:]) {
 			continue
 		}
 		l = append(l, x)
