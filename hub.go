@@ -4,6 +4,7 @@ package main
 // potongan suara diberi nomor pengirim supaya penerima bisa mencampurnya.
 
 import (
+	"crypto/hmac"
 	"encoding/binary"
 	"encoding/json"
 	"sort"
@@ -71,6 +72,15 @@ type room struct {
 	members map[*client]bool
 	history []chatMsg
 	emptyAt time.Time
+	owner   string          // pembuat frekuensi
+	locked  bool            // tidak menerima orang baru (kecuali yang diajak)
+	pass    string          // sandi masuk, kosong = tanpa sandi
+	kicked  map[string]bool // dikeluarkan pemilik, tidak bisa masuk lagi
+	invited map[string]bool // diajak teman di dalam, boleh masuk walau dikunci/bersandi
+}
+
+func (r *room) canManage(c *client) bool {
+	return r.id != lobby && (c.user.User == r.owner || c.user.Admin)
 }
 
 type hub struct {
@@ -126,7 +136,7 @@ func (h *hub) stateLocked(r *room) {
 		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
-	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms})
+	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.pass != ""})
 	for c := range r.members {
 		c.send(opText, b)
 	}
@@ -165,6 +175,7 @@ func (h *hub) add(c *client) {
 	c.sid = h.nextSid
 	h.clients[c] = true
 	h.pushFriendsLocked(c.user.User)
+	h.pushBlocksLocked(c.user.User)
 	h.notifyFriendsLocked(c.user.User)
 }
 
@@ -197,8 +208,9 @@ func (h *hub) remove(c *client) {
 	h.notifyFriendsLocked(c.user.User)
 }
 
-// join masuk ke Umum (code kosong) atau ke frekuensi dengan kode itu. Frekuensi dibuat bila belum ada.
-func (h *hub) join(c *client, code string) {
+// join masuk ke Umum (code kosong) atau ke frekuensi dengan kode itu. Frekuensi dibuat bila belum ada,
+// dan pembuatnya menjadi pemilik.
+func (h *hub) join(c *client, code, pass string) {
 	code = strings.ToLower(strings.TrimSpace(code))
 	id := lobby
 	if code != "" && code != lobby {
@@ -210,6 +222,10 @@ func (h *hub) join(c *client, code string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.joinLocked(c, id, pass)
+}
+
+func (h *hub) joinLocked(c *client, id, pass string) {
 	if c.room == id {
 		return
 	}
@@ -219,8 +235,29 @@ func (h *hub) join(c *client, code string) {
 			c.sendJSON(map[string]any{"t": "error", "msg": "Server penuh, coba lagi nanti"})
 			return
 		}
-		r = &room{id: id, members: map[*client]bool{}}
+		r = &room{id: id, members: map[*client]bool{}, kicked: map[string]bool{}, invited: map[string]bool{}}
+		if id != lobby {
+			r.owner = c.user.User
+		}
 		h.rooms[id] = r
+	} else if id != lobby && !r.canManage(c) {
+		u := c.user.User
+		switch {
+		case r.kicked[u]:
+			c.sendJSON(map[string]any{"t": "error", "msg": "Kamu sudah dikeluarkan dari frekuensi ini"})
+			return
+		case r.invited[u]:
+		case r.locked:
+			c.sendJSON(map[string]any{"t": "error", "msg": "Frekuensi ini dikunci pemiliknya. Minta diajak lewat Teman."})
+			return
+		case r.pass != "" && !hmac.Equal([]byte(pass), []byte(r.pass)):
+			msg := "Frekuensi ini memakai sandi"
+			if pass != "" {
+				msg = "Sandi frekuensi salah"
+			}
+			c.sendJSON(map[string]any{"t": "error", "need": "pass", "code": strings.TrimPrefix(id, "f:"), "msg": msg})
+			return
+		}
 	}
 	if len(r.members) >= maxMembers {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Frekuensi ini sudah penuh"})
@@ -231,12 +268,154 @@ func (h *hub) join(c *client, code string) {
 	}
 	c.room = id
 	r.members[c] = true
-	c.sendJSON(map[string]any{"t": "joined", "room": id, "name": roomName(id), "sid": c.sid, "history": r.history})
+	hist := []chatMsg{}
+	for _, m := range r.history {
+		if m.Sys || !h.st.bl.either(c.user.User, m.User) {
+			hist = append(hist, m)
+		}
+	}
+	c.sendJSON(map[string]any{"t": "joined", "room": id, "name": roomName(id), "sid": c.sid, "history": hist})
 	if id != lobby {
 		h.sysLocked(r, c.user.Name+" bergabung")
 	}
 	h.stateLocked(r)
 	h.notifyFriendsLocked(c.user.User)
+}
+
+// ---------- kendali pemilik frekuensi ----------
+
+func (h *hub) manage(c *client, op, user, text string, on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.rooms[c.room]
+	if r == nil || !r.canManage(c) {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Hanya pemilik frekuensi yang bisa mengatur"})
+		return
+	}
+	switch op {
+	case "lock":
+		r.locked = on
+		if on {
+			h.sysLocked(r, "Frekuensi dikunci, hanya yang diajak bisa masuk")
+		} else {
+			h.sysLocked(r, "Kunci frekuensi dibuka")
+		}
+	case "pass":
+		text = strings.TrimSpace(text)
+		if utf8.RuneCountInString(text) > 32 {
+			c.sendJSON(map[string]any{"t": "error", "msg": "Sandi maksimal 32 karakter"})
+			return
+		}
+		r.pass = text
+		if text != "" {
+			h.sysLocked(r, "Frekuensi sekarang memakai sandi")
+		} else {
+			h.sysLocked(r, "Sandi frekuensi dihapus")
+		}
+	case "kick":
+		user = strings.ToLower(strings.TrimSpace(user))
+		if user == r.owner || user == c.user.User {
+			return
+		}
+		name := ""
+		for o := range r.members {
+			if o.user.User == user {
+				name = o.user.Name
+				h.leaveQuietLocked(o)
+				o.sendJSON(map[string]any{"t": "kicked", "msg": "Kamu dikeluarkan dari frekuensi oleh pemiliknya"})
+				h.joinLocked(o, lobby, "")
+			}
+		}
+		r.kicked[user] = true
+		delete(r.invited, user)
+		if name != "" {
+			h.sysLocked(r, name+" dikeluarkan")
+		}
+	default:
+		return
+	}
+	h.stateLocked(r)
+}
+
+// leaveQuietLocked keluar tanpa pesan "keluar" (dipakai saat dikeluarkan).
+func (h *hub) leaveQuietLocked(c *client) {
+	r := h.rooms[c.room]
+	c.talking = false
+	c.room = ""
+	if r == nil {
+		return
+	}
+	delete(r.members, c)
+	if len(r.members) == 0 {
+		r.emptyAt = time.Now()
+	}
+	h.stateLocked(r)
+}
+
+// ---------- blokir dan laporan ----------
+
+func (h *hub) pushBlocksLocked(u string) {
+	l := []friendInfo{}
+	for _, x := range h.st.bl.list(u) {
+		if i := h.info(x); i.Name != "" {
+			l = append(l, i)
+		}
+	}
+	h.toUserLocked(u, map[string]any{"t": "blocks", "list": l})
+}
+
+func (h *hub) block(c *client, other string, on bool) {
+	other = strings.ToLower(strings.TrimSpace(other))
+	if _, ok := h.st.userName(other); !ok {
+		return
+	}
+	if err := h.st.bl.set(c.user.User, other, on); err != nil {
+		c.sendJSON(map[string]any{"t": "error", "msg": err.Error()})
+		return
+	}
+	if on {
+		h.st.fr.drop(c.user.User, other)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pushBlocksLocked(c.user.User)
+	h.pushFriendsLocked(c.user.User)
+	h.pushFriendsLocked(other)
+	msg := "Diblokir. Kalian tidak bisa saling melihat chat atau mendengar suara."
+	if !on {
+		msg = "Blokir dibuka"
+	}
+	c.sendJSON(map[string]any{"t": "toast", "msg": msg})
+}
+
+func (h *hub) report(c *client, other, reason string) {
+	other = strings.ToLower(strings.TrimSpace(other))
+	tn, ok := h.st.userName(other)
+	if !ok || other == c.user.User {
+		return
+	}
+	reason = cleanText(reason)
+	if utf8.RuneCountInString(reason) > 300 {
+		reason = string([]rune(reason)[:300])
+	}
+	h.mu.Lock()
+	where := "Umum"
+	ev := []string{}
+	if r := h.rooms[c.room]; r != nil {
+		where = roomName(r.id)
+		for i := len(r.history) - 1; i >= 0 && len(ev) < 8; i-- {
+			if m := r.history[i]; m.User == other {
+				ev = append([]string{time.UnixMilli(m.At).Format("15:04") + " " + m.Text}, ev...)
+			}
+		}
+	}
+	h.mu.Unlock()
+	err := h.st.rep.add(Report{From: c.user.User, FromName: c.user.Name, Target: other, TargetName: tn, Reason: reason, Where: where, Evidence: ev})
+	if err != nil {
+		c.sendJSON(map[string]any{"t": "error", "msg": err.Error()})
+		return
+	}
+	c.sendJSON(map[string]any{"t": "toast", "msg": "Laporan terkirim ke admin. Terima kasih."})
 }
 
 func (h *hub) setTalk(c *client, on bool) {
@@ -288,7 +467,7 @@ func (h *hub) audio(c *client, p []byte) {
 	binary.BigEndian.PutUint16(b, c.sid)
 	copy(b[2:], p)
 	for o := range r.members {
-		if o != c && !o.deaf {
+		if o != c && !o.deaf && !h.st.bl.either(c.user.User, o.user.User) {
 			o.send(opBinary, b)
 		}
 	}
@@ -333,7 +512,9 @@ func (h *hub) chat(c *client, text string) {
 	}
 	b, _ := json.Marshal(m)
 	for o := range r.members {
-		o.send(opText, b)
+		if o == c || !h.st.bl.either(c.user.User, o.user.User) {
+			o.send(opText, b)
+		}
 	}
 }
 
@@ -435,6 +616,10 @@ func (h *hub) friendAction(c *client, op, other string) {
 	}
 	var err error
 	became := false
+	if (op == "add" || op == "accept") && h.st.bl.either(me, other) {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Tidak bisa berteman dengan orang ini"})
+		return
+	}
 	switch op {
 	case "add":
 		became, err = h.st.fr.request(me, other)
@@ -485,6 +670,9 @@ func (h *hub) invite(c *client, other string) {
 	if on, _ := h.presenceLocked(other); !on {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Temanmu sedang tidak online"})
 		return
+	}
+	if r := h.rooms[c.room]; r != nil {
+		r.invited[other] = true
 	}
 	h.toUserLocked(other, map[string]any{"t": "invite", "from": c.user.User, "name": c.user.Name, "code": strings.TrimPrefix(c.room, "f:")})
 	c.sendJSON(map[string]any{"t": "toast", "msg": "Ajakan terkirim"})

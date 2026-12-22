@@ -7,6 +7,10 @@ HP cukup membuka halamannya di Chrome.
 - **Frekuensi**: ruang dengan kode (misal `145.250`). Siapa pun bisa membuat dan membagikan kodenya; hanya yang tahu kode yang bisa masuk. Frekuensi kosong terhapus sendiri setelah 30 menit.
 - Bicara dengan menahan tombol, dan beberapa orang boleh bicara bersamaan seperti Discord. Suara orang tertentu bisa dibisukan dengan mengetuk fotonya.
 - **Teman**: ketuk foto seseorang lalu Tambah teman. Tab Teman menampilkan permintaan masuk, status online teman (di Umum / di frekuensi, kode tidak dibocorkan), dan tombol Ngobrol yang membuat frekuensi pribadi lalu mengirim ajakan ke teman. Disimpan di `data/friends.json`.
+- **Keamanan**:
+  - Blokir orang lain (dua arah: chat, suara, pertemanan, ajakan). Daftar blokir di menu Akun.
+  - Laporkan ke admin dengan alasan; laporan menyertakan pesan chat terakhir orang itu sebagai bukti. Admin memproses di menu Kelola: Blokir akun (langsung terputus, tidak bisa masuk) atau Abaikan. Data di `data/blocks.json` dan `data/reports.json`.
+  - Pembuat frekuensi menjadi pemilik (👑): bisa mengunci frekuensi (hanya teman yang diajak bisa masuk), memberi sandi, dan mengeluarkan orang (tidak bisa masuk lagi selama frekuensi masih ada). Admin bisa mengatur semua frekuensi.
 - Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
 - Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
 

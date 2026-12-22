@@ -20,11 +20,12 @@ import (
 )
 
 type User struct {
-	User  string `json:"user"`
-	Name  string `json:"name"`
-	Salt  string `json:"salt"`
-	Hash  string `json:"hash"`
-	Admin bool   `json:"admin"`
+	User   string `json:"user"`
+	Name   string `json:"name"`
+	Salt   string `json:"salt"`
+	Hash   string `json:"hash"`
+	Admin  bool   `json:"admin"`
+	Banned bool   `json:"banned,omitempty"`
 }
 
 type session struct {
@@ -38,6 +39,8 @@ type store struct {
 	users    map[string]*User
 	sessions map[string]session
 	fr       *friends
+	bl       *blocks
+	rep      *reports
 }
 
 var (
@@ -94,6 +97,8 @@ func openStore(dir string) (*store, string, error) {
 	}
 	readJSON(filepath.Join(dir, "sessions.json"), &s.sessions)
 	s.fr = openFriends(dir)
+	s.bl = openBlocks(dir)
+	s.rep = openReports(dir)
 	first := ""
 	if len(s.users) == 0 {
 		first = randHex(6)
@@ -129,6 +134,10 @@ func (s *store) login(user, pass string) (string, *User) {
 	if !hmac.Equal([]byte(hashPass(pass, u.Salt)), []byte(u.Hash)) {
 		return "", nil
 	}
+	if u.Banned {
+		c := *u
+		return "", &c
+	}
 	tok := randHex(32)
 	s.sessions[tok] = session{u.User, time.Now().Add(sessionAge)}
 	for k, v := range s.sessions {
@@ -149,7 +158,7 @@ func (s *store) bySession(tok string) *User {
 		return nil
 	}
 	u := s.users[v.User]
-	if u == nil {
+	if u == nil || u.Banned {
 		return nil
 	}
 	c := *u
@@ -168,7 +177,7 @@ func (s *store) listUsers() []User {
 	defer s.mu.Unlock()
 	l := []User{}
 	for _, u := range s.users {
-		l = append(l, User{User: u.User, Name: u.Name, Admin: u.Admin})
+		l = append(l, User{User: u.User, Name: u.Name, Admin: u.Admin, Banned: u.Banned})
 	}
 	sort.Slice(l, func(i, j int) bool { return l[i].User < l[j].User })
 	return l
@@ -257,6 +266,7 @@ func (s *store) delUser(user string) error {
 	}
 	delete(s.users, user)
 	s.fr.forget(user)
+	s.bl.forget(user)
 	for k, v := range s.sessions {
 		if v.User == user {
 			delete(s.sessions, k)

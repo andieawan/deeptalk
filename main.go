@@ -127,6 +127,10 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "Nama akun atau sandi salah")
 		return
 	}
+	if u.Banned {
+		fail(w, 403, "Akun ini diblokir admin karena laporan pengguna lain")
+		return
+	}
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: int(sessionAge.Seconds())})
 	writeJ(w, 200, map[string]any{"user": u.User, "name": u.Name, "admin": u.Admin})
@@ -221,6 +225,54 @@ func (a *app) users(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, 405, "tidak diizinkan")
 	}
+}
+
+func (a *app) reports(w http.ResponseWriter, r *http.Request) {
+	if a.admin(w, r) == nil {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJ(w, 200, a.st.rep.all())
+	case http.MethodPost:
+		var in struct{ ID, Target string }
+		if decode(r, &in) != nil {
+			fail(w, 400, "data tidak valid")
+			return
+		}
+		a.st.rep.dismiss(in.ID, in.Target)
+		writeJ(w, 200, map[string]bool{"ok": true})
+	default:
+		fail(w, 405, "tidak diizinkan")
+	}
+}
+
+func (a *app) ban(w http.ResponseWriter, r *http.Request) {
+	me := a.admin(w, r)
+	if me == nil {
+		return
+	}
+	var in struct {
+		User string
+		On   bool
+	}
+	if r.Method != http.MethodPost || decode(r, &in) != nil {
+		fail(w, 400, "data tidak valid")
+		return
+	}
+	if in.User == me.User {
+		fail(w, 400, "Tidak bisa memblokir akun sendiri")
+		return
+	}
+	if err := a.st.setBanned(in.User, in.On); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if in.On {
+		a.hub.kick(in.User)
+		a.st.rep.dismiss("", in.User)
+	}
+	writeJ(w, 200, map[string]bool{"ok": true})
 }
 
 func (a *app) resetPass(w http.ResponseWriter, r *http.Request) {
@@ -336,15 +388,15 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var m struct {
-			T, Code, Text, User string
-			On, Opus            bool
+			T, Code, Text, User, Pass string
+			On, Opus                  bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
 		}
 		switch m.T {
 		case "join":
-			a.hub.join(c, m.Code)
+			a.hub.join(c, m.Code, m.Pass)
 		case "talk":
 			a.hub.setTalk(c, true)
 		case "stop":
@@ -355,6 +407,16 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.setDeaf(c, m.On)
 		case "friend_add", "friend_accept", "friend_decline", "friend_remove", "friend_cancel":
 			a.hub.friendAction(c, strings.TrimPrefix(m.T, "friend_"), m.User)
+		case "room_lock":
+			a.hub.manage(c, "lock", "", "", m.On)
+		case "room_pass":
+			a.hub.manage(c, "pass", "", m.Text, false)
+		case "room_kick":
+			a.hub.manage(c, "kick", m.User, "", false)
+		case "block":
+			a.hub.block(c, m.User, m.On)
+		case "report":
+			a.hub.report(c, m.User, m.Text)
 		case "invite":
 			a.hub.invite(c, m.User)
 		case "caps":
@@ -390,6 +452,8 @@ func main() {
 	mux.HandleFunc("/api/me", a.meH)
 	mux.HandleFunc("/api/password", a.password)
 	mux.HandleFunc("/api/admin/users", a.users)
+	mux.HandleFunc("/api/admin/reports", a.reports)
+	mux.HandleFunc("/api/admin/ban", a.ban)
 	mux.HandleFunc("/api/admin/reset", a.resetPass)
 	mux.HandleFunc("/api/register", a.register)
 	mux.HandleFunc("/api/config", a.config)

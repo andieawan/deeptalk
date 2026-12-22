@@ -78,6 +78,15 @@ input[type=range]{width:130px;padding:0;border:0;background:none;accent-color:va
 .on-dot.on{background:var(--ok)}
 #toast{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:#2f363c;color:var(--text);padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90vw;box-shadow:0 4px 18px #0008}
 #inv{position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:536px;margin:0 auto;background:#3b3220;border:1px solid var(--accent);border-radius:14px;padding:12px 14px;z-index:9;box-shadow:0 4px 18px #0009}
+.acts{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.acts button{width:100%}
+button.danger{background:#5a2a26;color:#ffb4ab}
+.rep{border-bottom:1px solid var(--line);padding:10px 0}
+.rep:last-child{border:0}
+.rep .ev{background:#15191c;border-radius:8px;padding:6px 8px;margin:6px 0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.radio{display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--text);font-size:15px}
+.radio input{width:20px;height:20px}
+textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0f1214;color:var(--text);font:inherit;font-size:15px;resize:vertical}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
@@ -135,6 +144,8 @@ dialog::backdrop{background:#000a}
 
     <div id="inRoom" class="hide" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="room"><b class="grow" id="rName"></b>
+        <span id="rLock" class="muted hide" title="Frekuensi dikunci atau bersandi">🔒</span>
+        <button class="small hide" id="bSet" type="button" aria-label="Atur frekuensi">⚙ Atur</button>
         <button class="small hide" id="bShare" type="button">Bagikan</button>
         <button class="small hide" id="bLeave" type="button">Keluar</button></div>
       <div class="people" id="people" aria-label="Yang online"></div>
@@ -162,11 +173,16 @@ dialog::backdrop{background:#000a}
       <div class="err" id="pErr" role="alert"></div>
       <button class="primary">Simpan sandi</button>
     </form>
+    <h2>Orang yang kamu blokir</h2>
+    <div class="card" id="blList"><div class="muted">Belum ada.</div></div>
     <button id="bOut" type="button" style="width:100%;margin-top:8px">Keluar dari akun</button>
   </section>
 
   <section id="vAdmin" class="hide">
-    <header><h1 class="grow">Kelola akun</h1><button class="small back" type="button">Kembali</button></header>
+    <header><h1 class="grow">Kelola</h1><button class="small back" type="button">Kembali</button></header>
+    <h2>Laporan pengguna <span class="count" id="nRep"></span></h2>
+    <div class="card" id="repList"></div>
+    <h2>Akun</h2>
     <div class="card list" id="uList"></div>
     <form id="fUser" class="card">
       <b>Tambah akun</b>
@@ -180,7 +196,33 @@ dialog::backdrop{background:#000a}
   </section>
 </main>
 
-<dialog id="dlg"><div id="dTxt"></div><div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="small primary" id="dFriend"></button><button type="button" class="small" id="dMute"></button><button type="button" class="small" id="dClose">Tutup</button></div></dialog>
+<dialog id="dlg"><div id="dTxt"></div>
+  <div class="acts">
+    <button type="button" class="primary" id="dFriend"></button>
+    <button type="button" id="dMute"></button>
+    <button type="button" id="dKick" class="hide">Keluarkan dari frekuensi</button>
+    <button type="button" id="dReport">Laporkan ke admin</button>
+    <button type="button" id="dBlock" class="danger">Blokir</button>
+    <button type="button" id="dBan" class="danger hide">Blokir akun (admin)</button>
+    <button type="button" id="dClose">Tutup</button>
+  </div></dialog>
+<dialog id="repDlg"><form id="fRep" method="dialog">
+  <b id="repTitle"></b>
+  <p class="muted" style="margin:6px 0">Pilih alasan. Admin akan melihat laporan ini beserta beberapa pesan terakhir orang itu di ruang ini.</p>
+  <div id="repReasons"></div>
+  <textarea id="repText" rows="2" maxlength="300" placeholder="Keterangan tambahan (boleh kosong)" aria-label="Keterangan"></textarea>
+  <label class="radio"><input type="checkbox" id="repBlock" checked> Blokir juga orang ini</label>
+  <div class="acts"><button class="primary" value="ok">Kirim laporan</button><button type="button" id="repCancel">Batal</button></div>
+</form></dialog>
+<dialog id="setDlg">
+  <b>Atur frekuensi <span id="setCode"></span></b>
+  <p class="muted" style="margin:6px 0">Kamu pemilik frekuensi ini.</p>
+  <label class="radio"><input type="checkbox" id="setLock"> Kunci: hanya teman yang kamu ajak bisa masuk</label>
+  <label for="setPass">Sandi masuk (kosongkan untuk tanpa sandi)</label>
+  <input id="setPass" maxlength="32" autocomplete="off" placeholder="misal: kopi123">
+  <p class="muted" style="margin:6px 0 0">Untuk mengeluarkan orang, ketuk fotonya lalu pilih <b>Keluarkan</b>. Orang yang dikeluarkan tidak bisa masuk lagi ke frekuensi ini.</p>
+  <div class="acts"><button type="button" class="primary" id="setSave">Simpan</button><button type="button" id="setClose">Tutup</button></div>
+</dialog>
 <div id="toast" class="hide" role="status"></div>
 <div id="inv" class="hide" role="alertdialog" aria-labelledby="invTxt"><div id="invTxt"></div><div class="row" style="margin-top:10px"><button type="button" class="primary grow" id="invYes">Gabung</button><button type="button" class="grow" id="invNo">Nanti</button></div></div>
 
@@ -192,7 +234,8 @@ let ctx = null, gainOut = null, mic = null, capNode = null, pressing = false, ta
 let deaf = localStorage.getItem("deaf") === "1";
 const muted = new Set((() => { try { return JSON.parse(localStorage.getItem("muted") || "[]"); } catch (e) { return []; } })());
 const sidUser = new Map();
-let fr = {friends:[], incoming:[], outgoing:[]}, pendingInvite = "";
+let fr = {friends:[], incoming:[], outgoing:[]}, pendingInvite = "", blocked = [], wantPass = "";
+let roomOwner = "", roomLocked = false, roomPass = false;
 function saveMuted(){ try { localStorage.setItem("muted", JSON.stringify([...muted])); } catch (e) {} }
 
 function show(v){ for (const s of ["vLogin","vMain","vAcc","vAdmin"]) $(s).classList.toggle("hide", s !== v); }
@@ -336,7 +379,7 @@ async function initMic(){
 function connect(){
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
   ws = new WebSocket(proto + location.host + "/ws"); ws.binaryType = "arraybuffer";
-  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode}); if (deaf) send({t:"deaf", on:true}); if (canOpus) send({t:"caps", opus:true}); };
+  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode, pass: wantPass}); if (deaf) send({t:"deaf", on:true}); if (canOpus) send({t:"caps", opus:true}); };
   ws.onmessage = e => {
     if (typeof e.data !== "string") { play(e.data); return; }
     const m = JSON.parse(e.data);
@@ -351,7 +394,12 @@ function connect(){
       if (!(m.history || []).length) sys(wantCode ? "Frekuensi " + wantCode + ". Bagikan kodenya supaya teman bisa bergabung." : "Selamat datang di Umum. Kenalan dulu di sini, lalu ajak ngobrol di frekuensi sendiri.");
       layout();
     }
-    else if (m.t === "state" && m.room === room) { members = m.members; sidUser.clear(); for (const p of members) sidUser.set(p.sid, p.user); drawPeople(); }
+    else if (m.t === "state" && m.room === room) {
+      members = m.members; sidUser.clear(); for (const p of members) sidUser.set(p.sid, p.user);
+      roomOwner = m.owner || ""; roomLocked = !!m.locked; roomPass = !!m.haspass; drawPeople(); drawRoomHead();
+    }
+    else if (m.t === "blocks") { blocked = m.list; drawBlocked(); }
+    else if (m.t === "kicked") { toast(m.msg); tab = "umum"; wantCode = ""; wantPass = ""; }
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
@@ -359,7 +407,17 @@ function connect(){
     else if (m.t === "toast") toast(m.msg);
     else if (m.t === "invite") showInvite(m);
     else if (m.t === "cut") { endTalk(false); setSub(m.why); }
-    else if (m.t === "error") { setSub(m.msg); $("fErr").textContent = m.msg; toast(m.msg); pendingInvite = ""; }
+    else if (m.t === "error") {
+      pendingInvite = "";
+      if (m.need === "pass") {
+        const p = prompt(m.msg + ". Masukkan sandi frekuensi " + m.code + ":");
+        if (p) { go(m.code, p); return; }
+        if (room !== "f:" + m.code) { wantCode = room === "umum" || !room ? "" : room.slice(2); wantPass = ""; }
+        layout(); return;
+      }
+      setSub(m.msg); $("fErr").textContent = m.msg; toast(m.msg);
+      if (room && (room === "umum" ? "" : room.slice(2)) !== wantCode) { wantCode = room === "umum" ? "" : room.slice(2); layout(); }
+    }
   };
   ws.onclose = async () => {
     endTalk(false); ws = null;
@@ -369,7 +427,7 @@ function connect(){
   };
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-function go(code){ if (talking) endTalk(true); audio(); wantCode = code; $("fErr").textContent = ""; send({t:"join", code}); keepAwake(); }
+function go(code, pass = ""){ if (talking) endTalk(true); audio(); wantCode = code; wantPass = pass; $("fErr").textContent = ""; send({t:"join", code, pass}); keepAwake(); }
 
 // ---------- bicara (semua boleh bicara bersamaan) ----------
 async function press(){
@@ -435,6 +493,7 @@ function drawPeople(){
     const mutedByMe = !isMe && muted.has(p.user);
     b.className = "p" + (isMe ? " me" : "") + ((isMe ? talking : p.talking) || lit.has(p.sid) ? " talk" : "") + (mutedByMe ? " mute" : "");
     const av = document.createElement("div"); av.className = "av"; av.textContent = initials(p.name);
+    if (p.user === roomOwner && room !== "umum") { const cr = document.createElement("span"); cr.className = "bd"; cr.style.left = "-4px"; cr.style.top = "-6px"; cr.style.right = "auto"; cr.style.bottom = "auto"; cr.textContent = "👑"; cr.title = "Pemilik frekuensi"; av.append(cr); }
     if (p.deaf || mutedByMe) { const bd = document.createElement("span"); bd.className = "bd"; bd.textContent = p.deaf ? "🔇" : "🚫"; bd.title = p.deaf ? "Membisukan semua suara" : "Kamu bisukan"; av.append(bd); }
     const nm = document.createElement("span"); nm.textContent = isMe ? "Kamu" : p.name;
     b.append(av, nm); b.title = p.name;
@@ -450,6 +509,14 @@ function person(p){
   const set = () => $("dMute").textContent = muted.has(p.user) ? "Dengarkan lagi" : "Bisukan suaranya";
   set(); $("dMute").onclick = () => { muted.has(p.user) ? muted.delete(p.user) : muted.add(p.user); saveMuted(); set(); drawPeople(); };
   dlgUser = p.user; drawFriendBtn();
+  const isOwner = room !== "umum" && (me.user === roomOwner || me.admin);
+  $("dKick").classList.toggle("hide", !isOwner || p.user === roomOwner);
+  $("dKick").onclick = () => { if (!confirm("Keluarkan " + p.name + " dari frekuensi ini? Dia tidak bisa masuk lagi.")) return; send({t:"room_kick", user:p.user}); $("dlg").close(); };
+  $("dBlock").textContent = "Blokir " + p.name;
+  $("dBlock").onclick = () => { if (!confirm("Blokir " + p.name + "? Kalian tidak akan bisa saling melihat chat, mendengar suara, atau berteman. Bisa dibuka lagi di menu Akun.")) return; send({t:"block", user:p.user, on:true}); $("dlg").close(); };
+  $("dReport").onclick = () => { $("dlg").close(); openReport(p); };
+  $("dBan").classList.toggle("hide", !me.admin);
+  $("dBan").onclick = () => banUser(p.user, p.name, true);
   $("dlg").showModal();
 }
 function drawDeaf(){
@@ -494,7 +561,7 @@ function layout(){
   $("pick").classList.toggle("hide", !picking || teman);
   $("inRoom").classList.toggle("hide", picking || teman || !room);
   $("rName").textContent = roomName;
-  $("bShare").classList.toggle("hide", !inFreq); $("bLeave").classList.toggle("hide", !inFreq);
+  $("bShare").classList.toggle("hide", !inFreq); $("bLeave").classList.toggle("hide", !inFreq); drawRoomHead();
   $("tFreq").textContent = inFreq ? "📻 " + wantCode : "Frekuensi";
   if (teman) drawFriends();
   drawRecent(); drawPtt(); drawPeople();
@@ -502,7 +569,7 @@ function layout(){
 $("tTeman").onclick = () => { tab = "teman"; layout(); };
 $("tUmum").onclick = () => { tab = "umum"; if (room !== "umum") go(""); layout(); };
 $("tFreq").onclick = () => { tab = "freq"; layout(); if (!(room && room !== "umum")) $("fCode").focus(); };
-$("bLeave").onclick = () => { tab = "freq"; go(""); };
+$("bLeave").onclick = () => { tab = "freq"; wantPass = ""; go(""); };
 $("fFreq").onsubmit = e => { e.preventDefault(); const c = $("fCode").value.trim().toLowerCase(); if (!/^[a-z0-9.-]{3,16}$/.test(c)) { $("fErr").textContent = "Kode 3-16 karakter: huruf, angka, titik, atau minus"; return; } tab = "freq"; go(c); };
 $("bNew").onclick = () => { const r = new Uint32Array(2); crypto.getRandomValues(r); const c = (100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"); $("fCode").value = c; tab = "freq"; go(c); };
 $("bShare").onclick = async () => {
@@ -573,6 +640,53 @@ function showInvite(m){
 $("invYes").onclick = () => { $("inv").classList.add("hide"); tab = "freq"; go(invCode); };
 $("invNo").onclick = () => $("inv").classList.add("hide");
 
+// ---------- blokir, laporan, pengaturan frekuensi ----------
+const REASONS = ["Kata-kata kasar atau menghina", "Spam atau iklan", "Konten tidak pantas", "Penipuan", "Mengganggu lewat suara", "Lainnya"];
+let repUser = "";
+function openReport(p){
+  repUser = p.user; $("repTitle").textContent = "Laporkan " + p.name;
+  const box = $("repReasons"); box.textContent = "";
+  REASONS.forEach((r, i) => { const l = document.createElement("label"); l.className = "radio"; const x = document.createElement("input"); x.type = "radio"; x.name = "rr"; x.value = r; x.checked = i === 0; l.append(x, r); box.append(l); });
+  $("repText").value = ""; $("repBlock").checked = true; $("repDlg").showModal();
+}
+$("fRep").onsubmit = e => {
+  e.preventDefault();
+  const r = (document.querySelector('input[name="rr"]:checked') || {}).value || "Lainnya", t = $("repText").value.trim();
+  send({t:"report", user:repUser, text: r + (t ? ": " + t : "")});
+  if ($("repBlock").checked) send({t:"block", user:repUser, on:true});
+  $("repDlg").close();
+};
+$("repCancel").onclick = () => $("repDlg").close();
+function drawRoomHead(){
+  const inFreq = room && room !== "umum", owner = inFreq && me && (me.user === roomOwner || me.admin);
+  $("bSet").classList.toggle("hide", !owner);
+  $("rLock").classList.toggle("hide", !inFreq || !(roomLocked || roomPass));
+  $("rLock").title = roomLocked ? "Dikunci" : "Memakai sandi";
+}
+$("bSet").onclick = () => { $("setCode").textContent = wantCode; $("setLock").checked = roomLocked; $("setPass").value = ""; $("setPass").placeholder = roomPass ? "(sandi terpasang, ketik untuk mengganti)" : "misal: kopi123"; $("setDlg").showModal(); };
+$("setClose").onclick = () => $("setDlg").close();
+$("setSave").onclick = () => {
+  if ($("setLock").checked !== roomLocked) send({t:"room_lock", on:$("setLock").checked});
+  const p = $("setPass").value.trim();
+  if (p) { send({t:"room_pass", text:p}); wantPass = p; }
+  $("setDlg").close();
+};
+function drawBlocked(){
+  const box = $("blList"); box.textContent = "";
+  if (!blocked.length) { box.innerHTML = '<div class="muted">Belum ada.</div>'; return; }
+  for (const b of blocked) {
+    const row = document.createElement("div"); row.className = "fr";
+    row.append(avatar(b.name), nameBox(b.name, "@" + b.user), btn("Buka blokir", "", () => send({t:"block", user:b.user, on:false})));
+    box.append(row);
+  }
+}
+async function banUser(user, name, on){
+  if (on && !confirm("Blokir akun " + name + "? Dia langsung terputus dan tidak bisa masuk lagi sampai dipulihkan.")) return;
+  try { await api("/api/admin/ban", {method:"POST", body:{user, on}}); toast(on ? "Akun " + name + " diblokir" : "Akun " + name + " dipulihkan"); $("dlg").open && $("dlg").close(); if (!$("vAdmin").classList.contains("hide")) loadAdmin(); }
+  catch (er) { toast(er.message); }
+}
+function hhmmDate(s){ const d = new Date(s); return d.toLocaleDateString("id-ID", {day:"numeric", month:"short"}) + " " + hhmm(d.getTime()); }
+
 // ---------- akun ----------
 async function start(){
   try { me = await api("/api/me"); } catch (e) { loginView(); return; }
@@ -609,14 +723,31 @@ $("fPass").onsubmit = async e => {
   catch (er) { $("pErr").textContent = er.message; }
 };
 async function loadAdmin(){
-  const us = await api("/api/admin/users");
+  const [us, reps] = await Promise.all([api("/api/admin/users"), api("/api/admin/reports")]);
+  const rl = $("repList"); rl.textContent = ""; $("nRep").textContent = reps.length ? "(" + reps.length + ")" : "";
+  if (!reps.length) rl.innerHTML = '<div class="muted">Tidak ada laporan.</div>';
+  for (const r of reps) {
+    const d = document.createElement("div"); d.className = "rep";
+    const t = document.createElement("div"); const b = document.createElement("b"); b.textContent = r.targetName + " (@" + r.target + ")"; t.append(b);
+    const s = document.createElement("div"); s.className = "muted"; s.textContent = "dilaporkan " + r.fromName + " · " + r.where + " · " + hhmmDate(r.at);
+    const why = document.createElement("div"); why.textContent = r.reason || "(tanpa alasan)";
+    d.append(t, s, why);
+    if (r.evidence && r.evidence.length) { const ev = document.createElement("div"); ev.className = "ev"; ev.textContent = r.evidence.join("\n"); d.append(ev); }
+    else { const ev = document.createElement("div"); ev.className = "muted"; ev.textContent = "Tidak ada pesan chat terakhir (mungkin lewat suara)."; d.append(ev); }
+    const row = document.createElement("div"); row.className = "row";
+    row.append(btn("Blokir akun", "danger", () => banUser(r.target, r.targetName, true)),
+      btn("Abaikan", "", async () => { try { await api("/api/admin/reports", {method:"POST", body:{id:r.id}}); loadAdmin(); } catch (er) { toast(er.message); } }));
+    d.append(row); rl.append(d);
+  }
   const ul = $("uList"); ul.textContent = "";
   for (const u of us) {
     const r = document.createElement("div"); r.className = "item";
-    const t = document.createElement("div"); t.className = "grow"; t.textContent = u.name + " · " + u.user + (u.admin ? " (admin)" : "");
+    const t = document.createElement("div"); t.className = "grow"; t.textContent = u.name + " · " + u.user + (u.admin ? " (admin)" : "") + (u.banned ? " · DIBLOKIR" : "");
     const rs = document.createElement("button"); rs.className = "small"; rs.type = "button"; rs.textContent = "Sandi";
     rs.onclick = async () => { const p = prompt("Sandi baru untuk " + u.name + " (minimal 6 karakter)"); if (!p) return; try { await api("/api/admin/reset", {method:"POST", body:{user:u.user, pass:p}}); alert("Sandi diganti"); } catch (er) { alert(er.message); } };
-    r.append(t, rs);
+    r.append(t);
+    if (u.banned) r.append(btn("Pulihkan", "", () => banUser(u.user, u.name, false)));
+    r.append(rs);
     if (u.user !== me.user) { const d = document.createElement("button"); d.className = "small"; d.type = "button"; d.textContent = "Hapus";
       d.onclick = async () => { if (!confirm("Hapus akun " + u.name + "?")) return; try { await api("/api/admin/users?u=" + encodeURIComponent(u.user), {method:"DELETE"}); loadAdmin(); } catch (er) { alert(er.message); } };
       r.append(d); }
