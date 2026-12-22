@@ -336,8 +336,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var m struct {
-			T, Code, Text string
-			On, Opus      bool
+			T, Code, Text, User string
+			On, Opus            bool
 		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
@@ -353,6 +353,10 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.chat(c, m.Text)
 		case "deaf":
 			a.hub.setDeaf(c, m.On)
+		case "friend_add", "friend_accept", "friend_decline", "friend_remove", "friend_cancel":
+			a.hub.friendAction(c, strings.TrimPrefix(m.T, "friend_"), m.User)
+		case "invite":
+			a.hub.invite(c, m.User)
 		case "caps":
 			a.hub.setOpus(c, m.Opus)
 		}
@@ -377,7 +381,7 @@ func main() {
 		fmt.Print(msg)
 		os.WriteFile(filepath.Join(*dir, "admin-awal.txt"), []byte(msg), 0600)
 	}
-	a := &app{st: st, hub: newHub(), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}}
+	a := &app{st: st, hub: newHub(st), fail: map[string][]time.Time{}, signups: map[string][]time.Time{}}
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux := http.NewServeMux()

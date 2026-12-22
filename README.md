@@ -6,6 +6,7 @@ HP cukup membuka halamannya di Chrome.
 - **Umum**: ruang bersama untuk kenalan (chat + suara).
 - **Frekuensi**: ruang dengan kode (misal `145.250`). Siapa pun bisa membuat dan membagikan kodenya; hanya yang tahu kode yang bisa masuk. Frekuensi kosong terhapus sendiri setelah 30 menit.
 - Bicara dengan menahan tombol, dan beberapa orang boleh bicara bersamaan seperti Discord. Suara orang tertentu bisa dibisukan dengan mengetuk fotonya.
+- **Teman**: ketuk foto seseorang lalu Tambah teman. Tab Teman menampilkan permintaan masuk, status online teman (di Umum / di frekuensi, kode tidak dibocorkan), dan tombol Ngobrol yang membuat frekuensi pribadi lalu mengirim ajakan ke teman. Disimpan di `data/friends.json`.
 - Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
 - Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
 

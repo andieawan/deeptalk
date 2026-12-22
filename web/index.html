@@ -33,7 +33,7 @@ header{display:flex;align-items:center;gap:8px;margin-bottom:14px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--talk)}
 .count{font-size:13px;color:var(--muted)}
 #vMain{display:flex;flex-direction:column;height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);padding:4px;border-radius:12px;margin-bottom:10px}
+.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;background:var(--card);padding:4px;border-radius:12px;margin-bottom:10px}
 .tabs button{background:none;min-height:40px}
 .tabs button.on{background:#323940;color:var(--accent);font-weight:600}
 .room{display:flex;align-items:center;gap:8px;margin-bottom:8px}
@@ -70,6 +70,14 @@ input[type=range]{width:130px;padding:0;border:0;background:none;accent-color:va
 .join{margin-top:6px}
 .code{font-size:22px;letter-spacing:1px;text-align:center}
 .recent{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.badge{display:inline-block;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--talk);color:#fff;font-size:12px;line-height:18px;margin-left:4px}
+.fr{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.fr:last-child{border:0}
+.fr .av{margin:0;flex:none}
+.on-dot{width:10px;height:10px;border-radius:50%;background:#4b545c;flex:none}
+.on-dot.on{background:var(--ok)}
+#toast{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:#2f363c;color:var(--text);padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90vw;box-shadow:0 4px 18px #0008}
+#inv{position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:536px;margin:0 auto;background:#3b3220;border:1px solid var(--accent);border-radius:14px;padding:12px 14px;z-index:9;box-shadow:0 4px 18px #0009}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
@@ -102,6 +110,14 @@ dialog::backdrop{background:#000a}
     <div class="tabs" role="tablist">
       <button type="button" id="tUmum" role="tab">Umum <span class="count" id="nUmum"></span></button>
       <button type="button" id="tFreq" role="tab">Frekuensi</button>
+      <button type="button" id="tTeman" role="tab">Teman<span class="badge hide" id="nReq"></span></button>
+    </div>
+
+    <div id="temanView" class="hide" style="overflow-y:auto;flex:1">
+      <div id="reqBox" class="hide"><h2 style="margin-top:4px">Permintaan pertemanan</h2><div class="card" id="reqList"></div></div>
+      <h2 style="margin-top:4px">Teman <span class="count" id="nFr"></span></h2>
+      <div class="card" id="frList"></div>
+      <div id="outBox" class="hide"><h2>Menunggu dijawab</h2><div class="card" id="outList"></div></div>
     </div>
 
     <div id="pick" class="hide">
@@ -164,7 +180,9 @@ dialog::backdrop{background:#000a}
   </section>
 </main>
 
-<dialog id="dlg"><div id="dTxt"></div><div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="small" id="dMute"></button><button type="button" class="small" id="dClose">Tutup</button></div></dialog>
+<dialog id="dlg"><div id="dTxt"></div><div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="small primary" id="dFriend"></button><button type="button" class="small" id="dMute"></button><button type="button" class="small" id="dClose">Tutup</button></div></dialog>
+<div id="toast" class="hide" role="status"></div>
+<div id="inv" class="hide" role="alertdialog" aria-labelledby="invTxt"><div id="invTxt"></div><div class="row" style="margin-top:10px"><button type="button" class="primary grow" id="invYes">Gabung</button><button type="button" class="grow" id="invNo">Nanti</button></div></div>
 
 <script>
 "use strict";
@@ -174,6 +192,7 @@ let ctx = null, gainOut = null, mic = null, capNode = null, pressing = false, ta
 let deaf = localStorage.getItem("deaf") === "1";
 const muted = new Set((() => { try { return JSON.parse(localStorage.getItem("muted") || "[]"); } catch (e) { return []; } })());
 const sidUser = new Map();
+let fr = {friends:[], incoming:[], outgoing:[]}, pendingInvite = "";
 function saveMuted(){ try { localStorage.setItem("muted", JSON.stringify([...muted])); } catch (e) {} }
 
 function show(v){ for (const s of ["vLogin","vMain","vAcc","vAdmin"]) $(s).classList.toggle("hide", s !== v); }
@@ -326,7 +345,8 @@ function connect(){
       room = m.room; roomName = m.name; mySid = m.sid; members = []; for (const s of spk.values()) try { s.dec && s.dec.close(); } catch (e) {} spk.clear();
       wantCode = room === "umum" ? "" : room.slice(2);
       if (wantCode) remember(wantCode);
-      tab = wantCode ? "freq" : tab === "freq" && !wantCode ? tab : "umum";
+      if (wantCode && pendingInvite) { send({t:"invite", user:pendingInvite}); pendingInvite = ""; }
+      if (tab !== "teman") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
       $("log").textContent = ""; for (const c of m.history || []) addMsg(c);
       if (!(m.history || []).length) sys(wantCode ? "Frekuensi " + wantCode + ". Bagikan kodenya supaya teman bisa bergabung." : "Selamat datang di Umum. Kenalan dulu di sini, lalu ajak ngobrol di frekuensi sendiri.");
       layout();
@@ -335,8 +355,11 @@ function connect(){
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
+    else if (m.t === "friends") { fr = m; drawFriends(); }
+    else if (m.t === "toast") toast(m.msg);
+    else if (m.t === "invite") showInvite(m);
     else if (m.t === "cut") { endTalk(false); setSub(m.why); }
-    else if (m.t === "error") { setSub(m.msg); $("fErr").textContent = m.msg; }
+    else if (m.t === "error") { setSub(m.msg); $("fErr").textContent = m.msg; toast(m.msg); pendingInvite = ""; }
   };
   ws.onclose = async () => {
     endTalk(false); ws = null;
@@ -426,6 +449,7 @@ function person(p){
   if (p.deaf) { const d = document.createElement("div"); d.className = "muted"; d.textContent = "🔇 Sedang membisukan semua suara, tidak bisa mendengarmu"; $("dTxt").append(d); }
   const set = () => $("dMute").textContent = muted.has(p.user) ? "Dengarkan lagi" : "Bisukan suaranya";
   set(); $("dMute").onclick = () => { muted.has(p.user) ? muted.delete(p.user) : muted.add(p.user); saveMuted(); set(); drawPeople(); };
+  dlgUser = p.user; drawFriendBtn();
   $("dlg").showModal();
 }
 function drawDeaf(){
@@ -438,6 +462,22 @@ $("deaf").onclick = () => {
   setSub(deaf ? "Semua suara dibisukan. Chat tetap jalan, kamu tetap bisa bicara." : "Suara dinyalakan lagi");
 };
 drawDeaf();
+let dlgUser = "";
+function relation(u){
+  if (fr.friends.some(f => f.user === u)) return "teman";
+  if (fr.incoming.some(f => f.user === u)) return "masuk";
+  if (fr.outgoing.includes(u)) return "keluar";
+  return "";
+}
+function drawFriendBtn(){
+  const b = $("dFriend"), r = relation(dlgUser);
+  b.textContent = r === "teman" ? "Ajak ngobrol" : r === "masuk" ? "Terima pertemanan" : r === "keluar" ? "Permintaan terkirim" : "Tambah teman";
+  b.disabled = r === "keluar";
+  b.onclick = () => {
+    if (r === "teman") { $("dlg").close(); chatWith(dlgUser); }
+    else send({t: r === "masuk" ? "friend_accept" : "friend_add", user: dlgUser});
+  };
+}
 $("dClose").onclick = () => $("dlg").close();
 function drawPtt(){
   const tap = $("toggle").checked;
@@ -448,14 +488,18 @@ function layout(){
   const inFreq = room && room !== "umum";
   $("tUmum").classList.toggle("on", tab === "umum"); $("tFreq").classList.toggle("on", tab === "freq");
   $("tUmum").setAttribute("aria-selected", tab === "umum"); $("tFreq").setAttribute("aria-selected", tab === "freq");
-  const picking = tab === "freq" && !inFreq;
-  $("pick").classList.toggle("hide", !picking);
-  $("inRoom").classList.toggle("hide", picking || !room);
+  const picking = tab === "freq" && !inFreq, teman = tab === "teman";
+  $("tTeman").classList.toggle("on", teman); $("tTeman").setAttribute("aria-selected", teman);
+  $("temanView").classList.toggle("hide", !teman);
+  $("pick").classList.toggle("hide", !picking || teman);
+  $("inRoom").classList.toggle("hide", picking || teman || !room);
   $("rName").textContent = roomName;
   $("bShare").classList.toggle("hide", !inFreq); $("bLeave").classList.toggle("hide", !inFreq);
-  $("tFreq").textContent = inFreq ? "Frekuensi " + wantCode : "Frekuensi";
+  $("tFreq").textContent = inFreq ? "📻 " + wantCode : "Frekuensi";
+  if (teman) drawFriends();
   drawRecent(); drawPtt(); drawPeople();
 }
+$("tTeman").onclick = () => { tab = "teman"; layout(); };
 $("tUmum").onclick = () => { tab = "umum"; if (room !== "umum") go(""); layout(); };
 $("tFreq").onclick = () => { tab = "freq"; layout(); if (!(room && room !== "umum")) $("fCode").focus(); };
 $("bLeave").onclick = () => { tab = "freq"; go(""); };
@@ -473,6 +517,61 @@ function drawRecent(){
   const l = recents(), box = $("recent"); box.textContent = ""; $("recentBox").classList.toggle("hide", !l.length);
   for (const c of l) { const b = document.createElement("button"); b.type = "button"; b.className = "small chip"; b.textContent = c; b.onclick = () => { tab = "freq"; go(c); }; box.append(b); }
 }
+
+// ---------- teman ----------
+let toastT = 0;
+function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.remove("hide"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add("hide"), 3500); }
+function btn(text, cls, fn){ const b = document.createElement("button"); b.type = "button"; b.className = "small " + (cls || ""); b.textContent = text; b.onclick = fn; return b; }
+function avatar(name){ const a = document.createElement("div"); a.className = "av"; a.textContent = initials(name); return a; }
+function nameBox(top, bottom){ const d = document.createElement("div"); d.className = "grow"; const n = document.createElement("div"); n.textContent = top; d.append(n); if (bottom) { const s = document.createElement("div"); s.className = "muted"; s.textContent = bottom; d.append(s); } return d; }
+// chatWith: bila sudah di frekuensi, ajak ke sana; bila belum, buat frekuensi baru lalu ajak.
+function chatWith(u){
+  if (room && room !== "umum") { send({t:"invite", user:u}); return; }
+  const r = new Uint32Array(2); crypto.getRandomValues(r);
+  pendingInvite = u; tab = "freq"; go((100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"));
+}
+function drawFriends(){
+  const n = fr.incoming.length; $("nReq").textContent = n; $("nReq").classList.toggle("hide", !n);
+  $("reqBox").classList.toggle("hide", !n);
+  const rl = $("reqList"); rl.textContent = "";
+  for (const f of fr.incoming) {
+    const row = document.createElement("div"); row.className = "fr";
+    row.append(avatar(f.name), nameBox(f.name, "@" + f.user),
+      btn("Terima", "primary", () => send({t:"friend_accept", user:f.user})),
+      btn("Tolak", "", () => send({t:"friend_decline", user:f.user})));
+    rl.append(row);
+  }
+  const on = fr.friends.filter(f => f.online).length;
+  $("nFr").textContent = fr.friends.length ? "(" + on + " online dari " + fr.friends.length + ")" : "";
+  const fl = $("frList"); fl.textContent = "";
+  if (!fr.friends.length) fl.innerHTML = '<div class="muted">Belum ada teman. Kenalan di Umum, lalu ketuk foto seseorang dan pilih <b>Tambah teman</b>.</div>';
+  const inFreq = room && room !== "umum";
+  for (const f of fr.friends) {
+    const row = document.createElement("div"); row.className = "fr";
+    const dot = document.createElement("span"); dot.className = "on-dot" + (f.online ? " on" : ""); dot.title = f.online ? "Online" : "Offline";
+    const where = !f.online ? "Offline" : f.where === "frekuensi" ? "Online, di frekuensi" : f.where === "umum" ? "Online, di Umum" : "Online";
+    row.append(avatar(f.name), nameBox(f.name, where), dot);
+    if (f.online) row.append(btn(inFreq ? "Ajak ke sini" : "Ngobrol", "primary", () => chatWith(f.user)));
+    row.append(btn("⋯", "", () => { if (confirm("Hapus " + f.name + " dari daftar teman?")) send({t:"friend_remove", user:f.user}); }));
+    fl.append(row);
+  }
+  $("outBox").classList.toggle("hide", !fr.outgoing.length);
+  const ol = $("outList"); ol.textContent = "";
+  for (const u of fr.outgoing) {
+    const row = document.createElement("div"); row.className = "fr";
+    row.append(nameBox("@" + u, "Menunggu jawaban"), btn("Batal", "", () => send({t:"friend_cancel", user:u})));
+    ol.append(row);
+  }
+  if ($("dlg").open) drawFriendBtn();
+}
+let invCode = "";
+function showInvite(m){
+  invCode = m.code; $("invTxt").textContent = m.name + " mengajakmu ngobrol di frekuensi " + m.code;
+  $("inv").classList.remove("hide"); beep(990, 80, 0.08); setTimeout(() => beep(1320, 80, 0.08), 120);
+  navigator.vibrate && navigator.vibrate([60, 80, 60]);
+}
+$("invYes").onclick = () => { $("inv").classList.add("hide"); tab = "freq"; go(invCode); };
+$("invNo").onclick = () => $("inv").classList.add("hide");
 
 // ---------- akun ----------
 async function start(){

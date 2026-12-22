@@ -37,6 +37,7 @@ type store struct {
 	mu       sync.Mutex
 	users    map[string]*User
 	sessions map[string]session
+	fr       *friends
 }
 
 var (
@@ -92,6 +93,7 @@ func openStore(dir string) (*store, string, error) {
 		s.users[u.User] = u
 	}
 	readJSON(filepath.Join(dir, "sessions.json"), &s.sessions)
+	s.fr = openFriends(dir)
 	first := ""
 	if len(s.users) == 0 {
 		first = randHex(6)
@@ -254,6 +256,7 @@ func (s *store) delUser(user string) error {
 		}
 	}
 	delete(s.users, user)
+	s.fr.forget(user)
 	for k, v := range s.sessions {
 		if v.User == user {
 			delete(s.sessions, k)
@@ -261,4 +264,13 @@ func (s *store) delUser(user string) error {
 	}
 	s.saveSessions()
 	return s.saveUsers()
+}
+
+func (s *store) userName(u string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if x := s.users[u]; x != nil {
+		return x.Name, true
+	}
+	return "", false
 }

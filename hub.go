@@ -27,18 +27,19 @@ type outMsg struct {
 }
 
 type client struct {
-	ws      *wsConn
-	user    User
-	sid     uint16
-	room    string
-	talking bool
-	deaf    bool
-	opus    bool
-	talkAt  time.Time
-	chatAt  []time.Time
-	out     chan outMsg
-	done    chan struct{}
-	once    sync.Once
+	ws       *wsConn
+	user     User
+	sid      uint16
+	room     string
+	talking  bool
+	deaf     bool
+	opus     bool
+	talkAt   time.Time
+	chatAt   []time.Time
+	inviteAt time.Time
+	out      chan outMsg
+	done     chan struct{}
+	once     sync.Once
 }
 
 func (c *client) send(op byte, p []byte) {
@@ -73,14 +74,15 @@ type room struct {
 }
 
 type hub struct {
+	st      *store
 	mu      sync.Mutex
 	rooms   map[string]*room
 	clients map[*client]bool
 	nextSid uint16
 }
 
-func newHub() *hub {
-	h := &hub{rooms: map[string]*room{lobby: {id: lobby, members: map[*client]bool{}}}, clients: map[*client]bool{}}
+func newHub(st *store) *hub {
+	h := &hub{st: st, rooms: map[string]*room{lobby: {id: lobby, members: map[*client]bool{}}}, clients: map[*client]bool{}}
 	go func() {
 		for range time.Tick(5 * time.Second) {
 			h.mu.Lock()
@@ -162,6 +164,8 @@ func (h *hub) add(c *client) {
 	}
 	c.sid = h.nextSid
 	h.clients[c] = true
+	h.pushFriendsLocked(c.user.User)
+	h.notifyFriendsLocked(c.user.User)
 }
 
 func (h *hub) leaveLocked(c *client) {
@@ -190,6 +194,7 @@ func (h *hub) remove(c *client) {
 	}
 	h.leaveLocked(c)
 	delete(h.clients, c)
+	h.notifyFriendsLocked(c.user.User)
 }
 
 // join masuk ke Umum (code kosong) atau ke frekuensi dengan kode itu. Frekuensi dibuat bila belum ada.
@@ -231,6 +236,7 @@ func (h *hub) join(c *client, code string) {
 		h.sysLocked(r, c.user.Name+" bergabung")
 	}
 	h.stateLocked(r)
+	h.notifyFriendsLocked(c.user.User)
 }
 
 func (h *hub) setTalk(c *client, on bool) {
@@ -344,4 +350,142 @@ func (h *hub) kick(user string) {
 	for _, c := range l {
 		c.stop()
 	}
+}
+
+// ---------- teman ----------
+
+type friendInfo struct {
+	User   string `json:"user"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	Where  string `json:"where,omitempty"` // "umum" atau "frekuensi"; kode frekuensi tidak dibocorkan
+}
+
+func (h *hub) presenceLocked(u string) (online bool, where string) {
+	for c := range h.clients {
+		if c.user.User != u {
+			continue
+		}
+		online = true
+		if strings.HasPrefix(c.room, "f:") {
+			where = "frekuensi"
+		} else if c.room == lobby && where == "" {
+			where = "umum"
+		}
+	}
+	return
+}
+
+func (h *hub) toUserLocked(u string, v any) {
+	b, _ := json.Marshal(v)
+	for c := range h.clients {
+		if c.user.User == u {
+			c.send(opText, b)
+		}
+	}
+}
+
+func (h *hub) info(u string) friendInfo {
+	n, _ := h.st.userName(u)
+	return friendInfo{User: u, Name: n}
+}
+
+// pushFriendsLocked mengirim daftar teman terbaru ke semua sambungan milik u.
+func (h *hub) pushFriendsLocked(u string) {
+	fs, in, out := h.st.fr.view(u)
+	list := []friendInfo{}
+	for _, f := range fs {
+		i := h.info(f)
+		if i.Name == "" {
+			continue
+		}
+		i.Online, i.Where = h.presenceLocked(f)
+		list = append(list, i)
+	}
+	sort.SliceStable(list, func(a, b int) bool {
+		if list[a].Online != list[b].Online {
+			return list[a].Online
+		}
+		return strings.ToLower(list[a].Name) < strings.ToLower(list[b].Name)
+	})
+	ins := []friendInfo{}
+	for _, f := range in {
+		if i := h.info(f); i.Name != "" {
+			ins = append(ins, i)
+		}
+	}
+	if out == nil {
+		out = []string{}
+	}
+	h.toUserLocked(u, map[string]any{"t": "friends", "friends": list, "incoming": ins, "outgoing": out})
+}
+
+func (h *hub) notifyFriendsLocked(u string) {
+	for _, f := range h.st.fr.friendsOf(u) {
+		h.pushFriendsLocked(f)
+	}
+}
+
+func (h *hub) friendAction(c *client, op, other string) {
+	other = strings.ToLower(strings.TrimSpace(other))
+	me := c.user.User
+	if _, ok := h.st.userName(other); !ok {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Akun tidak ditemukan"})
+		return
+	}
+	var err error
+	became := false
+	switch op {
+	case "add":
+		became, err = h.st.fr.request(me, other)
+	case "accept":
+		err = h.st.fr.accept(me, other)
+		became = err == nil
+	case "decline", "remove", "cancel":
+		h.st.fr.drop(me, other)
+	default:
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		c.sendJSON(map[string]any{"t": "error", "msg": err.Error()})
+		return
+	}
+	switch {
+	case became:
+		h.toUserLocked(other, map[string]any{"t": "toast", "msg": c.user.Name + " sekarang temanmu"})
+		n, _ := h.st.userName(other)
+		h.toUserLocked(me, map[string]any{"t": "toast", "msg": n + " sekarang temanmu"})
+	case op == "add":
+		h.toUserLocked(other, map[string]any{"t": "toast", "msg": c.user.Name + " ingin berteman. Buka tab Teman."})
+		c.sendJSON(map[string]any{"t": "toast", "msg": "Permintaan pertemanan terkirim"})
+	}
+	h.pushFriendsLocked(me)
+	h.pushFriendsLocked(other)
+}
+
+// invite mengajak teman ke frekuensi tempat c berada.
+func (h *hub) invite(c *client, other string) {
+	other = strings.ToLower(strings.TrimSpace(other))
+	if !h.st.fr.isFriend(c.user.User, other) {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Hanya bisa mengajak teman"})
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !strings.HasPrefix(c.room, "f:") {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Masuk ke frekuensi dulu untuk mengajak teman"})
+		return
+	}
+	if time.Since(c.inviteAt) < 3*time.Second {
+		return
+	}
+	c.inviteAt = time.Now()
+	if on, _ := h.presenceLocked(other); !on {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Temanmu sedang tidak online"})
+		return
+	}
+	h.toUserLocked(other, map[string]any{"t": "invite", "from": c.user.User, "name": c.user.Name, "code": strings.TrimPrefix(c.room, "f:")})
+	c.sendJSON(map[string]any{"t": "toast", "msg": "Ajakan terkirim"})
 }
