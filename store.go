@@ -112,7 +112,9 @@ func (s *store) saveUsers() error {
 	sort.Slice(l, func(i, j int) bool { return l[i].User < l[j].User })
 	return writeJSON(filepath.Join(s.dir, "users.json"), l)
 }
-func (s *store) saveSessions() error { return writeJSON(filepath.Join(s.dir, "sessions.json"), s.sessions) }
+func (s *store) saveSessions() error {
+	return writeJSON(filepath.Join(s.dir, "sessions.json"), s.sessions)
+}
 
 func (s *store) login(user, pass string) (string, *User) {
 	s.mu.Lock()
@@ -260,4 +262,3 @@ func (s *store) delUser(user string) error {
 	s.saveSessions()
 	return s.saveUsers()
 }
-

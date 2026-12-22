@@ -32,6 +32,7 @@ type client struct {
 	sid     uint16
 	room    string
 	talking bool
+	deaf    bool
 	talkAt  time.Time
 	chatAt  []time.Time
 	out     chan outMsg
@@ -112,12 +113,13 @@ type member struct {
 	User    string `json:"user"`
 	Name    string `json:"name"`
 	Talking bool   `json:"talking"`
+	Deaf    bool   `json:"deaf"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
 	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms})
@@ -240,6 +242,19 @@ func (h *hub) setTalk(c *client, on bool) {
 	h.talkLocked(c)
 }
 
+// setDeaf: orang yang membisukan semua suara tidak dikirimi audio (hemat kuota), dan yang lain melihat tandanya.
+func (h *hub) setDeaf(c *client, on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c.deaf == on {
+		return
+	}
+	c.deaf = on
+	if r := h.rooms[c.room]; r != nil {
+		h.stateLocked(r)
+	}
+}
+
 // audio meneruskan suara ke anggota lain dengan 2 byte nomor pengirim di depan.
 func (h *hub) audio(c *client, p []byte) {
 	h.mu.Lock()
@@ -255,7 +270,7 @@ func (h *hub) audio(c *client, p []byte) {
 	binary.BigEndian.PutUint16(b, c.sid)
 	copy(b[2:], p)
 	for o := range r.members {
-		if o != c {
+		if o != c && !o.deaf {
 			o.send(opBinary, b)
 		}
 	}

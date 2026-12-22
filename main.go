@@ -54,7 +54,9 @@ func writeJ(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func fail(w http.ResponseWriter, code int, msg string) { writeJ(w, code, map[string]string{"error": msg}) }
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJ(w, code, map[string]string{"error": msg})
+}
 
 func (a *app) me(r *http.Request) *User {
 	c, err := r.Cookie(cookieName)
@@ -193,7 +195,7 @@ func (a *app) users(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		var in struct {
 			User, Name, Pass string
-			Admin           bool
+			Admin            bool
 		}
 		if decode(r, &in) != nil {
 			fail(w, 400, "data tidak valid")
@@ -333,7 +335,10 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		var m struct{ T, Code, Text string }
+		var m struct {
+			T, Code, Text string
+			On            bool
+		}
 		if json.Unmarshal(p, &m) != nil {
 			continue
 		}
@@ -346,6 +351,8 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.setTalk(c, false)
 		case "chat":
 			a.hub.chat(c, m.Text)
+		case "deaf":
+			a.hub.setDeaf(c, m.On)
 		}
 	}
 }

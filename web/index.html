@@ -45,6 +45,10 @@ header{display:flex;align-items:center;gap:8px;margin-bottom:14px}
 .p.talk .av{border-color:var(--ok);box-shadow:0 0 0 3px #6fcf8640}
 .p.me .av{background:#3b3220}
 .p.mute .av{opacity:.4}
+.p .av{position:relative}
+.p .bd{position:absolute;right:-4px;bottom:-4px;font-size:12px;background:var(--bg);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;line-height:1}
+#deaf{flex:none;width:64px;min-height:64px;border-radius:50%;font-size:24px;padding:0;background:#2a3036;border:2px solid var(--line)}
+#deaf.on{background:#5a2a26;border-color:var(--talk)}
 #log{flex:1;overflow-y:auto;background:var(--card);border-radius:14px;padding:10px 12px;min-height:120px}
 .msg{margin:6px 0;max-width:85%}
 .msg .n{font-size:12px;color:var(--accent);font-weight:600}
@@ -122,6 +126,7 @@ dialog::backdrop{background:#000a}
       <form class="compose" id="fChat"><input id="cText" maxlength="500" placeholder="Tulis pesan…" autocomplete="off" enterkeyhint="send" aria-label="Pesan"><button class="primary" aria-label="Kirim">Kirim</button></form>
       <div class="bar">
         <button id="ptt" type="button">TAHAN UNTUK BICARA</button>
+        <button id="deaf" type="button" aria-pressed="false" title="Bisukan semua suara">🔊</button>
       </div>
       <div class="opts">
         <label><input type="checkbox" id="toggle"> Mode ketuk</label>
@@ -166,7 +171,10 @@ dialog::backdrop{background:#000a}
 const $ = id => document.getElementById(id);
 let me = null, ws = null, room = "", roomName = "", mySid = 0, members = [], tab = "umum", signup = false, regMode = false;
 let ctx = null, gainOut = null, mic = null, capNode = null, pressing = false, talking = false, retry = 1000, wantCode = "";
-const muted = new Set();
+let deaf = localStorage.getItem("deaf") === "1";
+const muted = new Set((() => { try { return JSON.parse(localStorage.getItem("muted") || "[]"); } catch (e) { return []; } })());
+const sidUser = new Map();
+function saveMuted(){ try { localStorage.setItem("muted", JSON.stringify([...muted])); } catch (e) {} }
 
 function show(v){ for (const s of ["vLogin","vMain","vAcc","vAdmin"]) $(s).classList.toggle("hide", s !== v); }
 async function api(path, opt = {}) {
@@ -204,7 +212,7 @@ function beep(freq, ms, vol = 0.15){
 const queue = new Map();
 function play(buf){
   const c = audio(), dv = new DataView(buf), sid = dv.getUint16(0), u = new Uint8Array(buf, 2), f = new Float32Array(u.length);
-  if (muted.has(sid)) return;
+  if (deaf || muted.has(sidUser.get(sid))) return;
   for (let i = 0; i < u.length; i++) f[i] = ULAW[u[i]];
   const b = c.createBuffer(1, f.length, 16000); b.copyToChannel(f, 0);
   const s = c.createBufferSource(); s.buffer = b; s.connect(gainOut);
@@ -233,7 +241,7 @@ async function initMic(){
 function connect(){
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
   ws = new WebSocket(proto + location.host + "/ws"); ws.binaryType = "arraybuffer";
-  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode}); };
+  ws.onopen = () => { retry = 1000; setSub(""); send({t:"join", code: wantCode}); if (deaf) send({t:"deaf", on:true}); };
   ws.onmessage = e => {
     if (typeof e.data !== "string") { play(e.data); return; }
     const m = JSON.parse(e.data);
@@ -247,7 +255,7 @@ function connect(){
       if (!(m.history || []).length) sys(wantCode ? "Frekuensi " + wantCode + ". Bagikan kodenya supaya teman bisa bergabung." : "Selamat datang di Umum. Kenalan dulu di sini, lalu ajak ngobrol di frekuensi sendiri.");
       layout();
     }
-    else if (m.t === "state" && m.room === room) { members = m.members; drawPeople(); }
+    else if (m.t === "state" && m.room === room) { members = m.members; sidUser.clear(); for (const p of members) sidUser.set(p.sid, p.user); drawPeople(); }
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
@@ -324,11 +332,13 @@ function drawPeople(){
   for (const p of list) {
     const b = document.createElement("button"); b.type = "button"; b.dataset.sid = p.sid;
     const isMe = p.sid === mySid;
-    b.className = "p" + (isMe ? " me" : "") + ((isMe ? talking : p.talking) || lit.has(p.sid) ? " talk" : "") + (muted.has(p.sid) ? " mute" : "");
+    const mutedByMe = !isMe && muted.has(p.user);
+    b.className = "p" + (isMe ? " me" : "") + ((isMe ? talking : p.talking) || lit.has(p.sid) ? " talk" : "") + (mutedByMe ? " mute" : "");
     const av = document.createElement("div"); av.className = "av"; av.textContent = initials(p.name);
+    if (p.deaf || mutedByMe) { const bd = document.createElement("span"); bd.className = "bd"; bd.textContent = p.deaf ? "🔇" : "🚫"; bd.title = p.deaf ? "Membisukan semua suara" : "Kamu bisukan"; av.append(bd); }
     const nm = document.createElement("span"); nm.textContent = isMe ? "Kamu" : p.name;
     b.append(av, nm); b.title = p.name;
-    b.setAttribute("aria-label", p.name + (p.talking ? ", sedang bicara" : ""));
+    b.setAttribute("aria-label", p.name + (p.talking ? ", sedang bicara" : "") + (p.deaf ? ", membisukan semua suara" : "") + (mutedByMe ? ", kamu bisukan" : ""));
     if (!isMe) b.onclick = () => person(p);
     box.append(b);
   }
@@ -336,10 +346,21 @@ function drawPeople(){
 function person(p){
   $("dTxt").innerHTML = ""; const b = document.createElement("b"); b.textContent = p.name; const u = document.createElement("div"); u.className = "muted"; u.textContent = "@" + p.user;
   $("dTxt").append(b, u);
-  const set = () => $("dMute").textContent = muted.has(p.sid) ? "Dengarkan lagi" : "Bisukan suaranya";
-  set(); $("dMute").onclick = () => { muted.has(p.sid) ? muted.delete(p.sid) : muted.add(p.sid); set(); drawPeople(); };
+  if (p.deaf) { const d = document.createElement("div"); d.className = "muted"; d.textContent = "🔇 Sedang membisukan semua suara, tidak bisa mendengarmu"; $("dTxt").append(d); }
+  const set = () => $("dMute").textContent = muted.has(p.user) ? "Dengarkan lagi" : "Bisukan suaranya";
+  set(); $("dMute").onclick = () => { muted.has(p.user) ? muted.delete(p.user) : muted.add(p.user); saveMuted(); set(); drawPeople(); };
   $("dlg").showModal();
 }
+function drawDeaf(){
+  const b = $("deaf"); b.textContent = deaf ? "🔇" : "🔊"; b.classList.toggle("on", deaf);
+  b.setAttribute("aria-pressed", deaf); b.title = b.ariaLabel = deaf ? "Nyalakan suara" : "Bisukan semua suara";
+}
+$("deaf").onclick = () => {
+  deaf = !deaf; try { localStorage.setItem("deaf", deaf ? "1" : "0"); } catch (e) {}
+  send({t:"deaf", on:deaf}); drawDeaf();
+  setSub(deaf ? "Semua suara dibisukan. Chat tetap jalan, kamu tetap bisa bicara." : "Suara dinyalakan lagi");
+};
+drawDeaf();
 $("dClose").onclick = () => $("dlg").close();
 function drawPtt(){
   const tap = $("toggle").checked;
