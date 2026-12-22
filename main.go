@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -492,6 +494,15 @@ func main() {
 		files.ServeHTTP(w, r)
 	}))
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	// simpan riwayat ruang saat server dimatikan (misalnya systemctl restart)
+	go func() {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+		<-ch
+		a.hub.flush()
+		log.Print("Walkie berhenti, data ruang tersimpan")
+		os.Exit(0)
+	}()
 	log.Printf("Walkie berjalan di %s", *addr)
 	if *cert != "" {
 		log.Fatal(srv.ListenAndServeTLS(*cert, *key))

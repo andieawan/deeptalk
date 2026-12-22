@@ -15,7 +15,9 @@ HP cukup membuka halamannya di Chrome.
 - **Pasang ke layar utama (PWA)** dan **notifikasi** (Web Push) untuk permintaan pertemanan, teman baru, dan ajakan ngobrol saat Walkie tidak dibuka. Teman yang offline tetap bisa diajak bila notifikasinya menyala. Kunci VAPID dibuat otomatis di `data/vapid.json` (jangan dihapus, nanti semua langganan notifikasi harus dibuat ulang); langganan di `data/push.json`. Butuh HTTPS. Isi `-kontak` dengan email admin, misal `-kontak mailto:admin@rzk.biz.id`.
 - **Pesan pribadi** antar teman: tersimpan di server (`data/dm/`, 200 pesan terakhir per pasangan, tidak terenkripsi di disk), penanda belum dibaca, dan notifikasi saat Walkie tidak dibuka. Percakapan dihapus bila salah satu memblokir.
 - **Putar ulang suara**: setiap kali seseorang selesai bicara, muncul gelembung suara di chat dengan tombol ▶ Putar ulang. Rekaman disimpan sementara di HP pendengar saja (10 terakhir, maksimal 2 menit), tidak di server, dan hilang saat pindah ruang atau menutup halaman.
-- Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
+- **Mode bicara**: Tahan, Ketuk, atau **Otomatis** (lepas tangan): suara langsung terkirim saat ada suara di mikrofon, dengan pra-rekam 0,3 detik supaya awal kata tidak terpotong, berhenti setelah 0,9 detik diam, meter level dan pengatur kepekaan. Tombol bicara menjadi jeda/lanjut mikrofon. Disarankan memakai earphone.
+- **Riwayat tersimpan**: chat Umum dan frekuensi (150 pesan terakhir) beserta pengaturan frekuensi (pemilik, kunci, sandi yang di-hash, daftar yang dikeluarkan) disimpan di `data/rooms/` setiap 5 detik dan saat server dimatikan. Frekuensi yang 7 hari tidak dipakai dihapus otomatis.
+- Chat teks di setiap ruang (riwayat 150 pesan terakhir).
 - Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
 
 ## Menjalankan

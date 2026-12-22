@@ -4,10 +4,11 @@ package main
 // potongan suara diberi nomor pengirim supaya penerima bisa mencampurnya.
 
 import (
-	"crypto/hmac"
 	"encoding/binary"
 	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ type client struct {
 	chatAt   []time.Time
 	inviteAt time.Time
 	hidden   bool
+	passFail []time.Time
 	out      chan outMsg
 	done     chan struct{}
 	once     sync.Once
@@ -70,15 +72,18 @@ type chatMsg struct {
 }
 
 type room struct {
-	id      string
-	members map[*client]bool
-	history []chatMsg
-	emptyAt time.Time
-	owner   string          // pembuat frekuensi
-	locked  bool            // tidak menerima orang baru (kecuali yang diajak)
-	pass    string          // sandi masuk, kosong = tanpa sandi
-	kicked  map[string]bool // dikeluarkan pemilik, tidak bisa masuk lagi
-	invited map[string]bool // diajak teman di dalam, boleh masuk walau dikunci/bersandi
+	id       string
+	members  map[*client]bool
+	history  []chatMsg
+	emptyAt  time.Time
+	owner    string // pembuat frekuensi
+	locked   bool   // tidak menerima orang baru (kecuali yang diajak)
+	passSalt string
+	passHash string // sandi masuk (di-hash), kosong = tanpa sandi
+	updated  time.Time
+	dirty    bool
+	kicked   map[string]bool // dikeluarkan pemilik, tidak bisa masuk lagi
+	invited  map[string]bool // diajak teman di dalam, boleh masuk walau dikunci/bersandi
 }
 
 func (r *room) canManage(c *client) bool {
@@ -86,6 +91,7 @@ func (r *room) canManage(c *client) bool {
 }
 
 type hub struct {
+	dir     string
 	st      *store
 	push    *pusher
 	mu      sync.Mutex
@@ -95,7 +101,19 @@ type hub struct {
 }
 
 func newHub(st *store) *hub {
-	h := &hub{st: st, rooms: map[string]*room{lobby: {id: lobby, members: map[*client]bool{}}}, clients: map[*client]bool{}}
+	h := &hub{dir: st.dir, st: st, rooms: map[string]*room{}, clients: map[*client]bool{}}
+	os.MkdirAll(filepath.Join(st.dir, "rooms"), 0700)
+	if r := h.loadRoom(lobby); r != nil {
+		h.rooms[lobby] = r
+	} else {
+		h.rooms[lobby] = newRoom(lobby)
+	}
+	go func() {
+		h.cleanRooms()
+		for range time.Tick(time.Hour) {
+			h.cleanRooms()
+		}
+	}()
 	go func() {
 		for range time.Tick(5 * time.Second) {
 			h.mu.Lock()
@@ -107,8 +125,9 @@ func newHub(st *store) *hub {
 				}
 			}
 			for id, r := range h.rooms {
+				h.saveRoomLocked(r)
 				if id != lobby && len(r.members) == 0 && time.Since(r.emptyAt) > keepRoom {
-					delete(h.rooms, id)
+					delete(h.rooms, id) // tetap tersimpan di berkas, dimuat lagi saat ada yang masuk
 				}
 			}
 			h.mu.Unlock()
@@ -143,7 +162,7 @@ func (h *hub) stateLocked(r *room) {
 		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
-	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.pass != ""})
+	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.passHash != ""})
 	for c := range r.members {
 		c.send(opText, b)
 	}
@@ -242,12 +261,16 @@ func (h *hub) joinLocked(c *client, id, pass string) {
 			c.sendJSON(map[string]any{"t": "error", "msg": "Server penuh, coba lagi nanti"})
 			return
 		}
-		r = &room{id: id, members: map[*client]bool{}, kicked: map[string]bool{}, invited: map[string]bool{}}
-		if id != lobby {
-			r.owner = c.user.User
+		if r = h.loadRoom(id); r == nil {
+			r = newRoom(id)
+			if id != lobby {
+				r.owner = c.user.User
+				r.touch()
+			}
 		}
 		h.rooms[id] = r
-	} else if id != lobby && !r.canManage(c) {
+	}
+	if id != lobby && !r.canManage(c) {
 		u := c.user.User
 		switch {
 		case r.kicked[u]:
@@ -257,7 +280,7 @@ func (h *hub) joinLocked(c *client, id, pass string) {
 		case r.locked:
 			c.sendJSON(map[string]any{"t": "error", "msg": "Frekuensi ini dikunci pemiliknya. Minta diajak lewat Teman."})
 			return
-		case r.pass != "" && !hmac.Equal([]byte(pass), []byte(r.pass)):
+		case r.passHash != "" && !c.passOK(r, pass):
 			msg := "Frekuensi ini memakai sandi"
 			if pass != "" {
 				msg = "Sandi frekuensi salah"
@@ -313,7 +336,7 @@ func (h *hub) manage(c *client, op, user, text string, on bool) {
 			c.sendJSON(map[string]any{"t": "error", "msg": "Sandi maksimal 32 karakter"})
 			return
 		}
-		r.pass = text
+		r.setPass(text)
 		if text != "" {
 			h.sysLocked(r, "Frekuensi sekarang memakai sandi")
 		} else {
@@ -341,6 +364,7 @@ func (h *hub) manage(c *client, op, user, text string, on bool) {
 	default:
 		return
 	}
+	r.touch()
 	h.stateLocked(r)
 }
 
@@ -507,6 +531,7 @@ func (h *hub) chat(c *client, text string) {
 	}
 	m := chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli()}
 	r.history = append(r.history, m)
+	r.touch()
 	if len(r.history) > maxHistory {
 		r.history = r.history[len(r.history)-maxHistory:]
 	}
@@ -718,4 +743,27 @@ func (h *hub) setHidden(c *client, on bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c.hidden = on
+}
+
+// passOK memeriksa sandi frekuensi, dibatasi 5 percobaan salah per menit per sambungan.
+func (c *client) passOK(r *room, pass string) bool {
+	now := time.Now()
+	l := c.passFail[:0]
+	for _, t := range c.passFail {
+		if now.Sub(t) < time.Minute {
+			l = append(l, t)
+		}
+	}
+	c.passFail = l
+	if pass == "" {
+		return false
+	}
+	if len(l) >= 5 {
+		return false
+	}
+	if r.checkPass(pass) {
+		return true
+	}
+	c.passFail = append(c.passFail, now)
+	return false
 }

@@ -110,6 +110,11 @@ button.tag2.on{background:var(--accent);color:#1a1405;font-weight:600}
 .fr.click{cursor:pointer}
 #dmView{display:flex;flex-direction:column;flex:1;min-height:0}
 #dmLog{flex:1;overflow-y:auto;background:var(--card);border-radius:14px;padding:10px 12px;min-height:120px}
+.meter{position:relative;height:8px;border-radius:4px;background:#2a3036;margin:8px 4px 0;overflow:hidden}
+#meterBar{height:100%;width:0;background:#5b646c;transition:width .06s}
+#meterTh{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--accent)}
+#ptt.vox{border-color:var(--ok)}
+select{font:inherit;font-size:15px;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0f1214;color:var(--text)}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
@@ -188,8 +193,12 @@ dialog::backdrop{background:#000a}
         <button id="deaf" type="button" aria-pressed="false" title="Bisukan semua suara">🔊</button>
       </div>
       <div class="opts">
-        <label><input type="checkbox" id="toggle"> Mode ketuk</label>
+        <label>Mode <select id="mode" aria-label="Cara bicara"><option value="hold">Tahan</option><option value="tap">Ketuk</option><option value="vox">Otomatis</option></select></label>
         <label>Volume <input type="range" id="vol" min="0" max="2" step="0.05" value="1" aria-label="Volume"></label>
+      </div>
+      <div id="voxBox" class="hide">
+        <div class="meter" aria-hidden="true"><div id="meterBar"></div><div id="meterTh"></div></div>
+        <label class="radio" style="justify-content:center;margin:2px 0 0;font-size:14px;color:var(--muted)">Kepekaan <input type="range" id="sens" min="-65" max="-20" step="1" aria-label="Kepekaan mikrofon" style="direction:rtl;width:170px;height:auto"></label>
       </div>
       <div id="sub" role="status"></div>
     </div>
@@ -334,7 +343,41 @@ function encoder(){
   enc.configure({...OPUS_CFG, bitrate:24000, opus:{frameDuration:20000, complexity:5}});
   return enc;
 }
+// ---------- mode otomatis (VOX): bicara langsung terkirim saat ada suara ----------
+const PRE = 15, HANG = 900;               // pra-rekam 300 ms supaya awal kata tidak terpotong; jeda 0,9 detik sebelum berhenti
+let mode = localStorage.getItem("mode") || (localStorage.getItem("toggle") === "1" ? "tap" : "hold");
+let voxPaused = false, voxHits = 0, voxLast = 0, preroll = [], meterAt = 0;
+const voxActive = () => mode === "vox" && !!room && !voxPaused && !document.hidden && (tab === "umum" || tab === "freq");
+function voxThreshold(){ return +$("sens").value; } // dalam dB, makin kecil makin peka
 function capture(f32){
+  let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
+  const db = 10 * Math.log10(sum / f32.length + 1e-10);
+  const now = performance.now();
+  if (now - meterAt > 60) { meterAt = now; drawMeter(db); }
+  if (mode === "vox" && !talking) {
+    preroll.push(f32); if (preroll.length > PRE) preroll.shift();
+    if (!voxActive()) { voxHits = 0; return; }
+    voxHits = db > voxThreshold() ? voxHits + 1 : 0;
+    if (voxHits >= 3) {                        // 60 ms suara berturut-turut: mulai kirim
+      talking = true; voxLast = now; send({t:"talk"}); drawPtt(); drawPeople();
+      const pre = preroll; preroll = []; for (const p of pre) encodeSend(p);
+    }
+    return;
+  }
+  if (!talking) return;
+  if (mode === "vox") {
+    if (db > voxThreshold() - 4) voxLast = now; // sedikit lebih longgar saat sudah bicara
+    if (now - voxLast > HANG || !voxActive()) { encodeSend(f32); endTalk(true); return; }
+  }
+  encodeSend(f32);
+}
+function drawMeter(db){
+  const lv = Math.max(0, Math.min(1, (db + 70) / 60)), th = Math.max(0, Math.min(1, (voxThreshold() + 70) / 60));
+  $("meterBar").style.width = (lv * 100).toFixed(1) + "%";
+  $("meterBar").style.background = db > voxThreshold() ? "var(--ok)" : "#5b646c";
+  $("meterTh").style.left = (th * 100).toFixed(1) + "%";
+}
+function encodeSend(f32){
   if (!talking) return;
   if (roomOpus()) {
     try {
@@ -499,7 +542,7 @@ function connect(){
       room = m.room; roomName = m.name; mySid = m.sid; members = []; for (const s of spk.values()) try { s.dec && s.dec.close(); } catch (e) {} spk.clear();
       wantCode = room === "umum" ? "" : room.slice(2);
       if (wantCode) remember(wantCode);
-      drawTagHint();
+      drawTagHint(); if (mode === "vox" && !voxPaused && capNode) capNode.port.postMessage(true);
       if (wantCode && pendingInvite) { send({t:"invite", user:pendingInvite}); pendingInvite = ""; }
       if (tab !== "teman" && tab !== "dm") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
       stopReplay(); clips = []; recs.clear();
@@ -550,6 +593,7 @@ function go(code, pass = ""){ if (talking) endTalk(true); audio(); wantCode = co
 
 // ---------- bicara (semua boleh bicara bersamaan) ----------
 async function press(){
+  if (mode === "vox") return;
   if (!room || talking) return;
   pressing = true;
   if (!(await initMic())) { pressing = false; return; }
@@ -559,26 +603,43 @@ async function press(){
 }
 function release(){ pressing = false; if (talking) endTalk(true); }
 function endTalk(tellServer){
-  if (!talking) return; talking = false; if (capNode) capNode.port.postMessage(false);
+  if (!talking) return; talking = false; if (capNode && mode !== "vox") capNode.port.postMessage(false);
   if (enc && enc.state === "configured") enc.flush().catch(() => {});
   if (tellServer) setTimeout(() => send({t:"stop"}), 150);
   beep(520, 60, 0.08); drawPtt(); drawPeople();
 }
 const ptt = $("ptt");
-ptt.addEventListener("pointerdown", e => { e.preventDefault(); if ($("toggle").checked) { talking ? release() : press(); } else { ptt.setPointerCapture(e.pointerId); press(); } });
-for (const ev of ["pointerup","pointercancel"]) ptt.addEventListener(ev, () => { if (!$("toggle").checked) release(); });
+ptt.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  if (mode === "vox") { voxPaused = !voxPaused; if (voxPaused && talking) endTalk(true); if (!voxPaused) startVox(); drawPtt(); return; }
+  if (mode === "tap") { talking ? release() : press(); } else { ptt.setPointerCapture(e.pointerId); press(); }
+});
+for (const ev of ["pointerup","pointercancel"]) ptt.addEventListener(ev, () => { if (mode === "hold") release(); });
 ptt.addEventListener("contextmenu", e => e.preventDefault());
 const typing = () => ["INPUT","TEXTAREA"].includes(document.activeElement.tagName);
 addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !typing() && room && !$("vMain").classList.contains("hide")) { e.preventDefault(); press(); } });
 addEventListener("keyup", e => { if (e.code === "Space" && !typing()) release(); });
 $("vol").oninput = () => { if (gainOut) gainOut.gain.value = +$("vol").value; localStorage.setItem("vol", $("vol").value); };
 $("vol").value = localStorage.getItem("vol") || 1;
-$("toggle").checked = localStorage.getItem("toggle") === "1";
-$("toggle").onchange = () => { localStorage.setItem("toggle", $("toggle").checked ? "1" : "0"); drawPtt(); };
+$("mode").value = mode;
+addEventListener("pointerdown", () => { if (mode === "vox" && !voxPaused && !capNode && room) startVox(); }, {capture:true});
+$("sens").value = localStorage.getItem("sens") || -45;
+$("sens").oninput = () => { try { localStorage.setItem("sens", $("sens").value); } catch (e) {} };
+async function startVox(){
+  if (!(await initMic())) { mode = "hold"; $("mode").value = "hold"; drawPtt(); return; }
+  capNode.port.postMessage(true);
+}
+$("mode").onchange = async () => {
+  if (talking) endTalk(true);
+  mode = $("mode").value; voxPaused = false; try { localStorage.setItem("mode", mode); } catch (e) {}
+  if (mode === "vox") { await startVox(); setSub("Mode otomatis: suara langsung terkirim saat kamu bicara. Pakai earphone supaya suara speaker tidak ikut terkirim."); }
+  else if (capNode) capNode.port.postMessage(false);
+  drawPtt();
+};
 
 let lock = null;
 async function keepAwake(){ try { if ("wakeLock" in navigator && !lock) { lock = await navigator.wakeLock.request("screen"); lock.onrelease = () => lock = null; } } catch (e) {} }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); else release(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { keepAwake(); if (mode === "vox" && !voxPaused) startVox(); } else release(); });
 
 // ---------- tampilan ----------
 function setSub(t){ $("sub").textContent = t; }
@@ -681,9 +742,11 @@ function drawFriendBtn(){
 }
 $("dClose").onclick = () => $("dlg").close();
 function drawPtt(){
-  const tap = $("toggle").checked;
-  ptt.textContent = talking ? (tap ? "KETUK UNTUK SELESAI" : "LEPAS UNTUK SELESAI") : (tap ? "KETUK UNTUK BICARA" : "TAHAN UNTUK BICARA");
-  ptt.className = talking ? "talking" : "";
+  const tap = mode === "tap";
+  ptt.textContent = mode === "vox" ? (voxPaused ? "MIK DIJEDA · KETUK UNTUK LANJUT" : talking ? "🎙 TERKIRIM…" : "OTOMATIS · BICARA SAJA")
+    : talking ? (tap ? "KETUK UNTUK SELESAI" : "LEPAS UNTUK SELESAI") : (tap ? "KETUK UNTUK BICARA" : "TAHAN UNTUK BICARA");
+  ptt.className = talking ? "talking" : mode === "vox" && !voxPaused ? "vox" : "";
+  $("voxBox").classList.toggle("hide", mode !== "vox");
 }
 function layout(){
   const inFreq = room && room !== "umum";
