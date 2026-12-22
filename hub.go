@@ -382,6 +382,7 @@ func (h *hub) block(c *client, other string, on bool) {
 	}
 	if on {
 		h.st.fr.drop(c.user.User, other)
+		h.st.dm.erase(c.user.User, other)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -500,18 +501,10 @@ func (h *hub) chat(c *client, text string) {
 		return
 	}
 	now := time.Now()
-	recent := c.chatAt[:0]
-	for _, t := range c.chatAt {
-		if now.Sub(t) < 10*time.Second {
-			recent = append(recent, t)
-		}
-	}
-	c.chatAt = recent
-	if len(recent) >= 6 {
+	if !c.rateOK(now) {
 		c.sendJSON(map[string]any{"t": "error", "msg": "Pelan-pelan, tunggu beberapa detik"})
 		return
 	}
-	c.chatAt = append(c.chatAt, now)
 	m := chatMsg{T: "chat", User: c.user.User, Name: c.user.Name, Text: text, At: now.UnixMilli()}
 	r.history = append(r.history, m)
 	if len(r.history) > maxHistory {
@@ -550,6 +543,7 @@ type friendInfo struct {
 	Color  string `json:"color"`
 	Emoji  string `json:"emoji,omitempty"`
 	Push   bool   `json:"push,omitempty"` // bisa diajak lewat notifikasi walau offline
+	Unread int    `json:"unread,omitempty"`
 }
 
 func (h *hub) presenceLocked(u string) (online bool, where string) {
@@ -595,6 +589,7 @@ func (h *hub) pushFriendsLocked(u string) {
 		}
 		i.Online, i.Where = h.presenceLocked(f)
 		i.Push = h.push != nil && h.push.has(f)
+		i.Unread = h.st.dm.unreadFrom(u, f)
 		list = append(list, i)
 	}
 	sort.SliceStable(list, func(a, b int) bool {

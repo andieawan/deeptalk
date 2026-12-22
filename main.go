@@ -422,6 +422,12 @@ func (a *app) ws(w http.ResponseWriter, r *http.Request) {
 			a.hub.report(c, m.User, m.Text)
 		case "invite":
 			a.hub.invite(c, m.User)
+		case "dm":
+			a.hub.dmSend(c, m.User, m.Text)
+		case "dm_open":
+			a.hub.dmOpen(c, m.User)
+		case "dm_read":
+			a.hub.dmRead(c, m.User)
 		case "vis":
 			a.hub.setHidden(c, m.On)
 		case "caps":

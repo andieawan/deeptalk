@@ -45,6 +45,7 @@ type store struct {
 	fr       *friends
 	bl       *blocks
 	rep      *reports
+	dm       *dms
 }
 
 var (
@@ -103,6 +104,7 @@ func openStore(dir string) (*store, string, error) {
 	s.fr = openFriends(dir)
 	s.bl = openBlocks(dir)
 	s.rep = openReports(dir)
+	s.dm = openDMs(dir)
 	first := ""
 	if len(s.users) == 0 {
 		first = randHex(6)
@@ -271,6 +273,7 @@ func (s *store) delUser(user string) error {
 	delete(s.users, user)
 	s.fr.forget(user)
 	s.bl.forget(user)
+	s.dm.forget(user)
 	for k, v := range s.sessions {
 		if v.User == user {
 			delete(s.sessions, k)

@@ -103,6 +103,13 @@ button.tag2.on{background:var(--accent);color:#1a1405;font-weight:600}
 .avbig{width:64px;height:64px;font-size:28px;margin:0}
 .match{font-size:10px;color:var(--accent);font-weight:700;display:block;min-height:13px}
 .hint{background:#1d2b22;color:#bfe8c9;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:8px;display:flex;gap:8px;align-items:center}
+.voice .x{display:inline-flex;align-items:center;gap:8px}
+.voice button{min-height:32px;padding:0 12px;font-size:14px;border-radius:16px;background:#3a4148}
+.voice button.playing{background:var(--accent);color:#1a1405}
+.ub{display:inline-block;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--talk);color:#fff;font-size:12px;line-height:18px;margin-left:6px;vertical-align:1px}
+.fr.click{cursor:pointer}
+#dmView{display:flex;flex-direction:column;flex:1;min-height:0}
+#dmLog{flex:1;overflow-y:auto;background:var(--card);border-radius:14px;padding:10px 12px;min-height:120px}
 dialog{background:var(--card);color:var(--text);border:0;border-radius:14px;padding:16px;max-width:320px}
 dialog::backdrop{background:#000a}
 .banner{background:#3a2c12;color:#ffd28a;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
@@ -144,6 +151,13 @@ dialog::backdrop{background:#000a}
       <h2 style="margin-top:4px">Teman <span class="count" id="nFr"></span></h2>
       <div class="card" id="frList"></div>
       <div id="outBox" class="hide"><h2>Menunggu dijawab</h2><div class="card" id="outList"></div></div>
+    </div>
+
+    <div id="dmView" class="hide">
+      <div class="room"><button type="button" class="small" id="dmBack" aria-label="Kembali ke daftar teman">←</button><div id="dmAv"></div><div class="grow"><b id="dmName"></b><div class="muted" id="dmState"></div></div></div>
+      <div id="dmLog" aria-live="polite"></div>
+      <form class="compose" id="fDm"><input id="dmText" maxlength="500" placeholder="Tulis pesan pribadi…" autocomplete="off" enterkeyhint="send" aria-label="Pesan pribadi"><button class="primary">Kirim</button></form>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">Hanya kamu dan temanmu yang bisa melihatnya di aplikasi. Tersimpan 200 pesan terakhir.</p>
     </div>
 
     <div id="pick" class="hide">
@@ -234,6 +248,7 @@ dialog::backdrop{background:#000a}
 <dialog id="dlg"><div id="dTxt"></div>
   <div class="acts">
     <button type="button" class="primary" id="dFriend"></button>
+    <button type="button" id="dMsg" class="hide">Kirim pesan pribadi</button>
     <button type="button" id="dMute"></button>
     <button type="button" id="dKick" class="hide">Keluarkan dari frekuensi</button>
     <button type="button" id="dReport">Laporkan ke admin</button>
@@ -270,7 +285,7 @@ let deaf = localStorage.getItem("deaf") === "1";
 const muted = new Set((() => { try { return JSON.parse(localStorage.getItem("muted") || "[]"); } catch (e) { return []; } })());
 const sidUser = new Map();
 let fr = {friends:[], incoming:[], outgoing:[]}, pendingInvite = "", blocked = [], wantPass = "";
-let roomOwner = "", roomLocked = false, roomPass = false;
+let roomOwner = "", roomLocked = false, roomPass = false, dmWith = "", pendingDM = "";
 function saveMuted(){ try { localStorage.setItem("muted", JSON.stringify([...muted])); } catch (e) {} }
 
 function show(v){ for (const s of ["vLogin","vMain","vAcc","vAdmin"]) $(s).classList.toggle("hide", s !== v); }
@@ -378,6 +393,7 @@ function schedule(sid, f32, rate){
 function play(buf){
   const dv = new DataView(buf), sid = dv.getUint16(0), kind = dv.getUint8(2), body = new Uint8Array(buf, 3);
   if (deaf || muted.has(sidUser.get(sid))) return;
+  record(sid, kind, body);
   if (kind === 1) {
     if (!canOpus) return;
     const s = speaker(sid);
@@ -394,6 +410,66 @@ function play(buf){
   const f = new Float32Array(body.length); for (let i = 0; i < body.length; i++) f[i] = ULAW[body[i]];
   schedule(sid, f, 16000);
 }
+// ---------- putar ulang: suara yang diterima disimpan sementara di HP ini ----------
+const MAX_CLIPS = 10, MAX_FRAMES = 6000; // 10 rekaman terakhir, masing-masing paling lama 2 menit
+const recs = new Map(); let clips = [];
+function record(sid, kind, body){
+  const now = performance.now(); let r = recs.get(sid);
+  if (!r || now - r.last > 1200) {
+    if (r) finishClip(r);
+    const m = members.find(x => x.sid === sid) || {};
+    r = {sid, kind, frames:[], at: Date.now(), last: now, user: m.user, name: m.name || "Seseorang", room};
+    recs.set(sid, r);
+  }
+  r.last = now; if (r.frames.length < MAX_FRAMES) r.frames.push(new Uint8Array(body));
+  clearTimeout(r.timer); r.timer = setTimeout(() => { if (recs.get(sid) === r) { recs.delete(sid); finishClip(r); } }, 1300);
+}
+function finishClip(r){
+  clearTimeout(r.timer);
+  if (r.frames.length < 15 || r.room !== room) return; // abaikan yang kurang dari 0,3 detik
+  r.dur = r.frames.length * 0.02; clips.push(r);
+  while (clips.length > MAX_CLIPS) { const old = clips.shift(); old.frames = null; if (old.btn) { old.btn.disabled = true; old.btn.textContent = "Tidak tersimpan"; } }
+  const log = $("log"), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const d = document.createElement("div"); d.className = "msg voice";
+  const n = document.createElement("div"); n.className = "n"; n.textContent = r.name; d.append(n);
+  const x = document.createElement("div"); x.className = "x";
+  const b = document.createElement("button"); b.type = "button"; b.textContent = "▶ Putar ulang"; b.setAttribute("aria-label", "Putar ulang suara " + r.name + ", " + Math.round(r.dur) + " detik");
+  b.onclick = () => replay(r); r.btn = b;
+  const info = document.createElement("span"); info.textContent = "🎙 " + Math.max(1, Math.round(r.dur)) + " dtk";
+  const t = document.createElement("span"); t.className = "tm"; t.textContent = hhmm(r.at);
+  x.append(b, info, t); d.append(x); log.append(d);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+let replaying = null;
+function stopReplay(){
+  if (!replaying) return;
+  for (const s of replaying.srcs) try { s.stop(); } catch (e) {}
+  if (replaying.dec) try { replaying.dec.close(); } catch (e) {}
+  clearTimeout(replaying.timer);
+  if (replaying.clip.btn && replaying.clip.frames) { replaying.clip.btn.textContent = "▶ Putar ulang"; replaying.clip.btn.classList.remove("playing"); }
+  replaying = null;
+}
+function replay(clip){
+  const again = replaying && replaying.clip === clip; stopReplay(); if (again || !clip.frames) return;
+  const c = audio(), job = {clip, srcs:[], t: c.currentTime + 0.05}; replaying = job;
+  clip.btn.textContent = "■ Berhenti"; clip.btn.classList.add("playing");
+  const out = (f, rate) => {
+    if (replaying !== job) return;
+    const b = c.createBuffer(1, f.length, rate); b.copyToChannel(f, 0);
+    const s = c.createBufferSource(); s.buffer = b; s.connect(gainOut); s.start(job.t); job.t += b.duration; job.srcs.push(s);
+    clearTimeout(job.timer); job.timer = setTimeout(() => { if (replaying === job) stopReplay(); }, (job.t - c.currentTime) * 1000 + 300);
+  };
+  if (clip.kind === 1) {
+    if (!canOpus) { stopReplay(); return; }
+    job.dec = new AudioDecoder({output: ad => { const f = new Float32Array(ad.numberOfFrames); ad.copyTo(f, {planeIndex:0, format:"f32-planar"}); const r = ad.sampleRate; ad.close(); out(f, r); }, error: () => stopReplay()});
+    job.dec.configure(OPUS_CFG);
+    clip.frames.forEach((fr, i) => job.dec.decode(new EncodedAudioChunk({type:"key", timestamp:i * 20000, data:fr})));
+    job.dec.flush().catch(() => {});
+  } else {
+    for (const fr of clip.frames) { const f = new Float32Array(fr.length); for (let i = 0; i < fr.length; i++) f[i] = ULAW[fr[i]]; out(f, 16000); }
+  }
+}
+
 async function initMic(){
   if (capNode) return true;
   if (!window.isSecureContext || !navigator.mediaDevices) { setSub("Mikrofon butuh alamat https://"); return false; }
@@ -425,7 +501,8 @@ function connect(){
       if (wantCode) remember(wantCode);
       drawTagHint();
       if (wantCode && pendingInvite) { send({t:"invite", user:pendingInvite}); pendingInvite = ""; }
-      if (tab !== "teman") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
+      if (tab !== "teman" && tab !== "dm") tab = wantCode ? "freq" : tab === "freq" ? tab : "umum";
+      stopReplay(); clips = []; recs.clear();
       $("log").textContent = ""; for (const c of m.history || []) addMsg(c);
       if (!(m.history || []).length) sys(wantCode ? "Frekuensi " + wantCode + ". Bagikan kodenya supaya teman bisa bergabung." : "Selamat datang di Umum. Kenalan dulu di sini, lalu ajak ngobrol di frekuensi sendiri.");
       layout();
@@ -439,7 +516,13 @@ function connect(){
     else if (m.t === "count") $("nUmum").textContent = m.umum ? "(" + m.umum + ")" : "";
     else if (m.t === "talk") { const p = members.find(x => x.sid === m.sid); if (p) { p.talking = m.on; drawPeople(); } }
     else if (m.t === "chat") { addMsg(m); if (!m.sys && m.user !== me.user && document.hidden) beep(990, 60, 0.05); }
-    else if (m.t === "friends") { fr = m; drawFriends(); }
+    else if (m.t === "friends") { fr = m; drawFriends(); if (tab === "dm") drawDmHead(); if (pendingDM) { const u = pendingDM; pendingDM = ""; if (fr.friends.some(f => f.user === u)) openDM(u); } }
+    else if (m.t === "dm_hist" && m.with === dmWith) { $("dmLog").textContent = ""; for (const x of m.msgs) addDm(x); if (!m.msgs.length) { const d = document.createElement("div"); d.className = "sys"; d.textContent = "Belum ada pesan. Sapa duluan!"; $("dmLog").append(d); } }
+    else if (m.t === "dm") {
+      if (tab === "dm" && m.with === dmWith && !document.hidden) { addDm(m.msg); if (m.msg.from !== me.user) send({t:"dm_read", user:m.with}); }
+      else if (m.msg.from !== me.user) { toast("💬 " + (m.name || m.with) + ": " + m.msg.text.slice(0, 60)); beep(990, 60, 0.06); }
+      else if (m.with === dmWith) addDm(m.msg);
+    }
     else if (m.t === "toast") toast(m.msg);
     else if (m.t === "invite") showInvite(m);
     else if (m.t === "cut") { endTalk(false); setSub(m.why); }
@@ -589,6 +672,8 @@ function drawFriendBtn(){
   const b = $("dFriend"), r = relation(dlgUser);
   b.textContent = r === "teman" ? "Ajak ngobrol" : r === "masuk" ? "Terima pertemanan" : r === "keluar" ? "Permintaan terkirim" : "Tambah teman";
   b.disabled = r === "keluar";
+  $("dMsg").classList.toggle("hide", r !== "teman");
+  $("dMsg").onclick = () => { $("dlg").close(); openDM(dlgUser); };
   b.onclick = () => {
     if (r === "teman") { $("dlg").close(); chatWith(dlgUser); }
     else send({t: r === "masuk" ? "friend_accept" : "friend_add", user: dlgUser});
@@ -604,11 +689,12 @@ function layout(){
   const inFreq = room && room !== "umum";
   $("tUmum").classList.toggle("on", tab === "umum"); $("tFreq").classList.toggle("on", tab === "freq");
   $("tUmum").setAttribute("aria-selected", tab === "umum"); $("tFreq").setAttribute("aria-selected", tab === "freq");
-  const picking = tab === "freq" && !inFreq, teman = tab === "teman";
-  $("tTeman").classList.toggle("on", teman); $("tTeman").setAttribute("aria-selected", teman);
+  const isDm = tab === "dm", picking = tab === "freq" && !inFreq, teman = tab === "teman";
+  $("tTeman").classList.toggle("on", teman || isDm); $("tTeman").setAttribute("aria-selected", teman || isDm);
   $("temanView").classList.toggle("hide", !teman);
-  $("pick").classList.toggle("hide", !picking || teman);
-  $("inRoom").classList.toggle("hide", picking || teman || !room);
+  $("dmView").classList.toggle("hide", !isDm);
+  $("pick").classList.toggle("hide", !picking || teman || isDm);
+  $("inRoom").classList.toggle("hide", picking || teman || isDm || !room);
   $("rName").textContent = roomName;
   $("bShare").classList.toggle("hide", !inFreq); $("bLeave").classList.toggle("hide", !inFreq); drawRoomHead();
   $("tFreq").textContent = inFreq ? "📻 " + wantCode : "Frekuensi";
@@ -647,7 +733,8 @@ function chatWith(u){
   pendingInvite = u; tab = "freq"; go((100 + r[0] % 900) + "." + String(r[1] % 1000).padStart(3, "0"));
 }
 function drawFriends(){
-  const n = fr.incoming.length; $("nReq").textContent = n; $("nReq").classList.toggle("hide", !n);
+  const n = fr.incoming.length, unread = fr.friends.reduce((s, f) => s + (f.unread || 0), 0);
+  $("nReq").textContent = n + unread; $("nReq").classList.toggle("hide", !(n + unread));
   $("reqBox").classList.toggle("hide", !n);
   const rl = $("reqList"); rl.textContent = "";
   for (const f of fr.incoming) {
@@ -666,8 +753,13 @@ function drawFriends(){
     const row = document.createElement("div"); row.className = "fr";
     const dot = document.createElement("span"); dot.className = "on-dot" + (f.online ? " on" : ""); dot.title = f.online ? "Online" : "Offline";
     const where = !f.online ? (f.push ? "Offline · bisa diajak lewat notifikasi" : "Offline") : f.where === "frekuensi" ? "Online, di frekuensi" : f.where === "umum" ? "Online, di Umum" : "Online";
-    row.append(avatar(f.name, f.color, f.emoji), nameBox(f.name, where), dot);
-    if (f.online || f.push) row.append(btn(inFreq ? "Ajak ke sini" : "Ngobrol", f.online ? "primary" : "", () => chatWith(f.user)));
+    const nb = nameBox(f.name, where);
+    if (f.unread) { const u = document.createElement("span"); u.className = "ub"; u.textContent = f.unread; u.title = f.unread + " pesan belum dibaca"; nb.firstChild.append(u); }
+    row.className = "fr click"; row.onclick = e => { if (e.target.tagName !== "BUTTON") openDM(f.user); };
+    row.setAttribute("aria-label", f.name + ", ketuk untuk kirim pesan");
+    row.append(avatar(f.name, f.color, f.emoji), nb, dot);
+    row.append(btn("💬", "", () => openDM(f.user)));
+    if (f.online || f.push) row.append(btn(inFreq ? "Ajak" : "Ngobrol", f.online ? "primary" : "", () => chatWith(f.user)));
     row.append(btn("⋯", "", () => { if (confirm("Hapus " + f.name + " dari daftar teman?")) send({t:"friend_remove", user:f.user}); }));
     fl.append(row);
   }
@@ -680,6 +772,27 @@ function drawFriends(){
   }
   if ($("dlg").open) drawFriendBtn();
 }
+// ---------- pesan pribadi ----------
+function openDM(u){
+  dmWith = u; tab = "dm"; $("dmLog").textContent = ""; layout(); drawDmHead(); send({t:"dm_open", user:u});
+}
+function drawDmHead(){
+  const f = fr.friends.find(x => x.user === dmWith) || {user:dmWith, name:"@" + dmWith};
+  $("dmName").textContent = f.name; $("dmState").textContent = f.online ? "Online" : "Offline · pesan tetap tersimpan";
+  const a = $("dmAv"); a.textContent = ""; a.append(avatar(f.name, f.color, f.emoji));
+}
+function addDm(x){
+  const log = $("dmLog"), mine = x.from === me.user;
+  if (log.firstChild && log.firstChild.className === "sys" && log.childElementCount === 1) log.textContent = "";
+  const d = document.createElement("div"); d.className = "msg" + (mine ? " mine" : "");
+  const b = document.createElement("div"); b.className = "x"; b.textContent = x.text;
+  const t = document.createElement("span"); t.className = "tm"; t.textContent = hhmm(x.at); b.append(t);
+  d.append(b); log.append(d); log.scrollTop = log.scrollHeight;
+}
+$("fDm").onsubmit = e => { e.preventDefault(); const t = $("dmText").value.trim(); if (!t) return; send({t:"dm", user:dmWith, text:t}); $("dmText").value = ""; };
+$("dmBack").onclick = () => { dmWith = ""; tab = "teman"; layout(); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "dm" && dmWith) send({t:"dm_read", user:dmWith}); });
+
 let invCode = "";
 function showInvite(m){
   invCode = m.code; $("invTxt").textContent = m.name + " mengajakmu ngobrol di frekuensi " + m.code;
@@ -896,7 +1009,9 @@ $("fUser").onsubmit = async e => {
     for (const k of ["uUser","uName","uPass"]) $(k).value = ""; $("uAdmin").checked = false; loadAdmin(); }
   catch (er) { $("uErr").textContent = er.message; }
 };
-{ const q = new URLSearchParams(location.search); if (q.get("tab") === "teman") { tab = "teman"; history.replaceState(null, "", location.pathname); } }
+{ const q = new URLSearchParams(location.search);
+  if (q.get("tab") === "teman") { tab = "teman"; history.replaceState(null, "", location.pathname); }
+  if (/^[a-z0-9._-]{3,32}$/.test(q.get("dm") || "")) { pendingDM = q.get("dm"); tab = "teman"; history.replaceState(null, "", location.pathname); } }
 { const f = new URLSearchParams(location.search).get("f"); if (f && /^[a-z0-9.-]{3,16}$/i.test(f)) { wantCode = f.toLowerCase(); tab = "freq"; history.replaceState(null, "", location.pathname); } }
 start();
 </script>

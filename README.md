@@ -13,6 +13,8 @@ HP cukup membuka halamannya di Chrome.
   - Pembuat frekuensi menjadi pemilik (👑): bisa mengunci frekuensi (hanya teman yang diajak bisa masuk), memberi sandi, dan mengeluarkan orang (tidak bisa masuk lagi selama frekuensi masih ada). Admin bisa mengatur semua frekuensi.
 - **Profil**: warna dan emoji avatar, bio singkat, dan sampai 5 minat. Di setiap ruang, orang dengan minat sama tampil paling depan dengan tanda ✨.
 - **Pasang ke layar utama (PWA)** dan **notifikasi** (Web Push) untuk permintaan pertemanan, teman baru, dan ajakan ngobrol saat Walkie tidak dibuka. Teman yang offline tetap bisa diajak bila notifikasinya menyala. Kunci VAPID dibuat otomatis di `data/vapid.json` (jangan dihapus, nanti semua langganan notifikasi harus dibuat ulang); langganan di `data/push.json`. Butuh HTTPS. Isi `-kontak` dengan email admin, misal `-kontak mailto:admin@rzk.biz.id`.
+- **Pesan pribadi** antar teman: tersimpan di server (`data/dm/`, 200 pesan terakhir per pasangan, tidak terenkripsi di disk), penanda belum dibaca, dan notifikasi saat Walkie tidak dibuka. Percakapan dihapus bila salah satu memblokir.
+- **Putar ulang suara**: setiap kali seseorang selesai bicara, muncul gelembung suara di chat dengan tombol ▶ Putar ulang. Rekaman disimpan sementara di HP pendengar saja (10 terakhir, maksimal 2 menit), tidak di server, dan hilang saat pindah ruang atau menutup halaman.
 - Chat teks di setiap ruang (riwayat 150 pesan terakhir, disimpan di memori server).
 - Orang bisa mendaftar sendiri. Untuk menutup pendaftaran, jalankan dengan `-daftar=false` (akun lalu dibuat admin lewat menu Kelola).
 
