@@ -724,6 +724,7 @@ function drawPeople(){
     b.className = "p" + (isMe ? " me" : "") + ((isMe ? talking : p.talking) || lit.has(p.sid) ? " talk" : "") + (mutedByMe ? " mute" : "");
     const av = document.createElement("div"); av.className = "av"; paintAv(av, p.name, p.color, p.emoji);
     const same = isMe ? 0 : common(p.tags).length;
+    if (p.admin) { const ad = document.createElement("span"); ad.className = "bd"; ad.style.left = "-4px"; ad.style.bottom = "-4px"; ad.style.right = "auto"; ad.textContent = "🛡"; ad.title = "Admin"; av.append(ad); }
     if (p.user === roomOwner && room !== "umum") { const cr = document.createElement("span"); cr.className = "bd"; cr.style.left = "-4px"; cr.style.top = "-6px"; cr.style.right = "auto"; cr.style.bottom = "auto"; cr.textContent = "👑"; cr.title = "Pemilik frekuensi"; av.append(cr); }
     if (p.deaf || mutedByMe) { const bd = document.createElement("span"); bd.className = "bd"; bd.textContent = p.deaf ? "🔇" : "🚫"; bd.title = p.deaf ? "Membisukan semua suara" : "Kamu bisukan"; av.append(bd); }
     const nm = document.createElement("span"); nm.textContent = isMe ? "Kamu" : p.name;
@@ -737,7 +738,7 @@ function drawPeople(){
 function person(p){
   $("dTxt").innerHTML = "";
   const top = document.createElement("div"); top.className = "row"; const big = avatar(p.name, p.color, p.emoji); big.classList.add("avbig");
-  const nb = document.createElement("div"); nb.className = "grow"; const b = document.createElement("b"); b.textContent = p.name; const u = document.createElement("div"); u.className = "muted"; u.textContent = "@" + p.user; nb.append(b, u);
+  const nb = document.createElement("div"); nb.className = "grow"; const b = document.createElement("b"); b.textContent = p.name; const u = document.createElement("div"); u.className = "muted"; u.textContent = "@" + p.user + (p.admin ? " · 🛡 Admin" : ""); nb.append(b, u);
   top.append(big, nb); $("dTxt").append(top);
   if (p.bio) { const bi = document.createElement("p"); bi.style.margin = "10px 0 0"; bi.textContent = p.bio; $("dTxt").append(bi); }
   if (p.tags && p.tags.length) {
@@ -756,6 +757,7 @@ function person(p){
   $("dBlock").textContent = "Blokir " + p.name;
   $("dBlock").onclick = () => { if (!confirm("Blokir " + p.name + "? Kalian tidak akan bisa saling melihat chat, mendengar suara, atau berteman. Bisa dibuka lagi di menu Akun.")) return; send({t:"block", user:p.user, on:true}); $("dlg").close(); };
   $("dReport").onclick = () => { $("dlg").close(); openReport(p); };
+  $("dReport").classList.toggle("hide", !!p.admin); $("dBlock").classList.toggle("hide", !!p.admin);
   $("dBan").classList.toggle("hide", !me.admin);
   $("dBan").onclick = () => banUser(p.user, p.name, true);
   $("dlg").showModal();

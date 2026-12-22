@@ -158,12 +158,13 @@ type member struct {
 	Emoji   string   `json:"emoji,omitempty"`
 	Bio     string   `json:"bio,omitempty"`
 	Tags    []string `json:"tags,omitempty"`
+	Admin   bool     `json:"admin,omitempty"`
 }
 
 func (h *hub) stateLocked(r *room) {
 	ms := []member{}
 	for c := range r.members {
-		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags})
+		ms = append(ms, member{c.sid, c.user.User, c.user.Name, c.talking, c.deaf, c.opus, c.user.colorOr(), c.user.Emoji, c.user.Bio, c.user.Tags, c.user.Admin})
 	}
 	sort.Slice(ms, func(i, j int) bool { return strings.ToLower(ms[i].Name) < strings.ToLower(ms[j].Name) })
 	b, _ := json.Marshal(map[string]any{"t": "state", "room": r.id, "members": ms, "owner": r.owner, "locked": r.locked, "haspass": r.passHash != ""})
@@ -424,7 +425,12 @@ func (h *hub) pushBlocksLocked(u string) {
 
 func (h *hub) block(c *client, other string, on bool) {
 	other = strings.ToLower(strings.TrimSpace(other))
-	if _, ok := h.st.userName(other); !ok {
+	x, ok := h.st.user(other)
+	if !ok {
+		return
+	}
+	if on && x.Admin {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Admin tidak bisa diblokir"})
 		return
 	}
 	if err := h.st.bl.set(c.user.User, other, on); err != nil {
@@ -453,10 +459,15 @@ func (h *hub) block(c *client, other string, on bool) {
 
 func (h *hub) report(c *client, other, reason string) {
 	other = strings.ToLower(strings.TrimSpace(other))
-	tn, ok := h.st.userName(other)
+	tu, ok := h.st.user(other)
 	if !ok || other == c.user.User {
 		return
 	}
+	if tu.Admin {
+		c.sendJSON(map[string]any{"t": "error", "msg": "Admin tidak bisa dilaporkan"})
+		return
+	}
+	tn := tu.Name
 	reason = cleanText(reason)
 	if utf8.RuneCountInString(reason) > 300 {
 		reason = string([]rune(reason)[:300])

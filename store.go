@@ -103,6 +103,7 @@ func openStore(dir string) (*store, string, error) {
 	readJSON(filepath.Join(dir, "sessions.json"), &s.sessions)
 	s.fr = openFriends(dir)
 	s.bl = openBlocks(dir)
+	s.bl.admins = func(u string) bool { x, ok := s.user(u); return ok && x.Admin }
 	s.rep = openReports(dir)
 	s.dm = openDMs(dir)
 	first := ""

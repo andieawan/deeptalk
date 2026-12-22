@@ -14,9 +14,10 @@ import (
 // ---------- blokir antar pengguna ----------
 
 type blocks struct {
-	mu   sync.RWMutex
-	path string
-	m    map[string]map[string]bool // pemblokir -> yang diblokir
+	admins func(string) bool
+	mu     sync.RWMutex
+	path   string
+	m      map[string]map[string]bool // pemblokir -> yang diblokir
 }
 
 func openBlocks(dir string) *blocks {
@@ -70,6 +71,9 @@ func (b *blocks) set(by, who string, on bool) error {
 func (b *blocks) either(x, y string) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	if b.admins != nil && (b.admins(x) || b.admins(y)) {
+		return false // admin selalu bisa melihat dan didengar, blokir lama terhadap admin diabaikan
+	}
 	return b.m[x][y] || b.m[y][x]
 }
 
